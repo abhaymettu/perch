@@ -28,6 +28,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     private var panel: NSPanel!
     private let usage = LimitsMonitor()
     private let noSleep = NoSleep()
+    private let lamp = Lamp()
     private let targets = MessageTargets()
     /// A send's result showing in the bar instead of the number, until then.
     private var flashUntil: Date?
@@ -54,6 +55,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         MenuBarIcon.selfCheck()
         Task { await Shell.selfCheck() }
         Task { await NoSleep.selfCheck() }
+        Lamp.selfCheck()
         MessageTargets.selfCheck() // about 0.6 s, before the harness can write a PNG
 
         if PreviewHarness.isEnabled {
@@ -81,7 +83,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         // `.intrinsicContentSize` leaves the window stale. `syncPanelHeight`
         // pulls the size instead.
         let hostingController = NSHostingController(rootView:
-            UsagePopup(monitor: usage, noSleep: noSleep, targets: targets)
+            UsagePopup(monitor: usage, noSleep: noSleep, lamp: lamp, targets: targets)
         )
         // Empty, not the AppKit default: with any sizing option set,
         // NSHostingView recomputes the window's content-size extrema on every
@@ -224,6 +226,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         // asynchronously through .perchPanelLayoutChanged, same as any other
         // in-panel layout change.
         NotificationCenter.default.post(name: .perchPanelWillOpen, object: nil)
+        MainActor.assumeIsolated { lamp.startWatching() }
 
         syncPanelHeight(animated: false)
         panel.setFrameTopLeftPoint(panelTopLeft)
@@ -271,6 +274,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             self.panel.alphaValue = 1
         })
 
+        MainActor.assumeIsolated { lamp.stopWatching() }
         removeMonitors()
     }
 

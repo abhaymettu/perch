@@ -14,6 +14,9 @@ struct PreviewScenario {
     var noSleep = false
     var sendTo: [String] = []
     var sentTo: SendResult?
+    /// Nil: a Mac without the lamp bridge, so no lamp row.
+    var lamp: LampReading?
+    var lampPaletteOpen = false
 
     var targets: MessageTargets {
         let names = ProcessInfo.processInfo.environment["PERCH_TARGET_NAMES"]?.split(separator: ",").map(String.init) ?? sendTo
@@ -38,7 +41,7 @@ extension PreviewScenario {
     static let normal = PreviewScenario(name: "single account", limits: [
         UsageLimit(kind: "weekly_all", percent: 37, severity: "normal", resetsAt: resets(in: 70), modelName: nil),
         UsageLimit(kind: "weekly_scoped", percent: 6, severity: "normal", resetsAt: resets(in: 70), modelName: "Fable"),
-    ])
+    ], lamp: .on(.sky), lampPaletteOpen: true)
 
     /// The 2026-11-02 shape: both accounts on Ultra, no session window, the
     /// Main account's week spent until Thursday, the Second account the default.
@@ -66,21 +69,22 @@ extension PreviewScenario {
     static let accounts = PreviewScenario(name: "accounts", accounts: pair())
 
     static let mainPicked = PreviewScenario(name: "main picked", accounts: pair(), menuBarAccount: "acct1",
-                                            noSleep: true, sendTo: ["Phone", "Agent"])
+                                            noSleep: true, sendTo: ["Phone", "Agent"], lamp: .on(.warm))
 
     static let mainSignedOut = PreviewScenario(name: "main signed out", accounts: pair(main: mainSignedOutRow),
                                                menuBarAccount: "acct2", sendTo: ["Phone", "Agent"],
                                                sentTo: SendResult(target: "Agent", ok: false,
-                                                                  detail: "thread not found", at: Date()))
+                                                                  detail: "thread not found", at: Date()),
+                                               lamp: .off)
 
     /// The poller missed three polls while the Second account ran hot.
     static let secondStale = PreviewScenario(name: "second stale", accounts: pair(second: AccountUsage(
         id: "acct2", label: "Second account", email: "second@example.com", plan: "Ultra", status: "live", reason: nil, windows: [
             UsageLimit(kind: "weekly_all", percent: 84, severity: "warning", resetsAt: resets(in: 34), modelName: nil),
             UsageLimit(kind: "weekly_scoped", percent: 22, severity: "normal", resetsAt: resets(in: 34), modelName: "Fable"),
-        ], observedAt: Date().addingTimeInterval(-22 * 60))))
+        ], observedAt: Date().addingTimeInterval(-22 * 60))), lamp: .noSignal)
 
-    static let unavailable = PreviewScenario(name: "unavailable", error: "Signed out, run /login")
+    static let unavailable = PreviewScenario(name: "unavailable", error: "Signed out, run /login", lamp: .bridgeOffline)
 
     var monitor: LimitsMonitor {
         LimitsMonitor(frozen: limits, error: error, stale: stale, accounts: accounts,
@@ -140,7 +144,7 @@ enum PreviewHarness {
         let gap: CGFloat = 26
         let scenarios = PreviewScenario.all
         let width = (UsagePopup.panelWidth + gap) * CGFloat(scenarios.count) + gap
-        let height: CGFloat = 470
+        let height: CGFloat = 560
 
         let content = HStack(alignment: .top, spacing: gap) {
                 ForEach(scenarios, id: \.name) { scenario in
@@ -148,7 +152,8 @@ enum PreviewHarness {
                     VStack(spacing: 7) {
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: true)
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: false)
-                        UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: scenario.noSleep), targets: scenario.targets)
+                        UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: scenario.noSleep), lamp: Lamp(frozen: scenario.lamp),
+                                   targets: scenario.targets, lampPaletteOpen: scenario.lampPaletteOpen)
                             .fixedSize(horizontal: false, vertical: true)
                         Text(scenario.name.uppercased())
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))
@@ -233,7 +238,8 @@ enum PreviewHarness {
                 .frame(height: 30)
                 .background(Color.primary.opacity(0.06))
 
-                UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: true), targets: PreviewScenario.heroTargets)
+                UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: true), lamp: Lamp(frozen: nil),
+                           targets: PreviewScenario.heroTargets)
                     .frame(width: UsagePopup.panelWidth)
                     .fixedSize(horizontal: false, vertical: true)
                     .shadow(color: .black.opacity(dark ? 0.45 : 0.18), radius: 22, y: 12)

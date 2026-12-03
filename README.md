@@ -218,10 +218,12 @@ pointing at it.
 | Your default model name | `~/.claude/settings.json` | Nowhere |
 | Widget copy | Written to Scriptable's iCloud folder, if it exists | Your iCloud Drive |
 | No Sleep | Read from the power manager (`SleepDisabled` on `IOPMrootDomain`), changed with `/usr/bin/pmset` | Nowhere |
+| Lamp | A local lamp bridge's token at `~/.config/mac499-bridge/token`, read per request; no file, no row | `http://127.0.0.1:8499` on this Mac only, every 2 s while the panel is open, and once per switch or colour |
 | Send to | Your `targets.json`; a message is handed to the chosen target's command on stdin | Wherever that command sends it. Perch opens no connection for it |
 
-The usage request is the only network call Perch makes. It runs whether you watch one account
-or several.
+The usage request is the only network call Perch makes off this Mac. It runs whether you watch one
+account or several. The lamp's calls stay on loopback, and Perch refuses a lamp bridge address
+that is not.
 The token is held only for the length of the request and is never written to disk or logged.
 
 ## What it costs

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The whole panel: one section per account (or the single signed-in
-/// account's windows), the No Sleep switch, the Send to switch when message
-/// targets are set up, then a footer with freshness and
+/// account's windows), the No Sleep switch, the lamp switch when this Mac has
+/// the lamp bridge, the Send to switch when message targets are set up, then a footer with freshness and
 /// the app's few settings. Nothing else is scanned or shown.
 struct UsagePopup: View {
     static let panelWidth: CGFloat = 316
@@ -10,7 +10,10 @@ struct UsagePopup: View {
 
     let monitor: LimitsMonitor
     let noSleep: NoSleep
+    let lamp: Lamp
     let targets: MessageTargets
+    /// The preview harness opens the lamp's colours; the app starts them closed.
+    var lampPaletteOpen = false
 
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var height: CGFloat = minHeight
@@ -34,6 +37,14 @@ struct UsagePopup: View {
                 if noSleep.isOn != nil {
                     PerchHairline()
                     NoSleepRow(noSleep: noSleep)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                }
+
+                // Only on a Mac with the lamp bridge set up: no token, no row.
+                if lamp.isAvailable {
+                    PerchHairline()
+                    LampRow(lamp: lamp, paletteOpen: lampPaletteOpen)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                 }
