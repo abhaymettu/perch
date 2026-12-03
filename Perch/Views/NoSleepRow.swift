@@ -33,7 +33,7 @@ struct NoSleepRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(PanelRowButtonStyle())
+        .buttonStyle(PanelRowButtonStyle(id: "noSleep"))
         .help(noSleep.displayed
               ? "The Mac stays awake, lid closed too. Click to let it sleep."
               : "Keep the Mac awake, lid closed too.")

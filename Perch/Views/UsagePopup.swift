@@ -14,6 +14,9 @@ struct UsagePopup: View {
     let targets: MessageTargets
     /// The preview harness opens the lamp's colours; the app starts them closed.
     var lampPaletteOpen = false
+    /// One glass for the whole panel; the harness passes a frozen one.
+    @State var hover = HoverField()
+    var lampPaletteHover: HoverField?
 
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var height: CGFloat = minHeight
@@ -44,7 +47,7 @@ struct UsagePopup: View {
                 // Only on a Mac with the lamp bridge set up: no token, no row.
                 if lamp.isAvailable {
                     PerchHairline()
-                    LampRow(lamp: lamp, paletteOpen: lampPaletteOpen)
+                    LampRow(lamp: lamp, paletteOpen: lampPaletteOpen, paletteHover: lampPaletteHover ?? HoverField())
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                 }
@@ -60,6 +63,7 @@ struct UsagePopup: View {
                 PerchHairline()
                 footer(now: context.date)
             }
+            .hoverSurface(hover)
         }
         .frame(width: Self.panelWidth)
         .background {
@@ -87,6 +91,7 @@ struct UsagePopup: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .perchPanelWillOpen)) { _ in
             launchAtLogin = LoginItem.isEnabled
+            hover.reset()
             noSleep.refresh()
             targets.reload()
         }
@@ -140,11 +145,13 @@ struct UsagePopup: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .frame(width: 26, height: 24)
+            .hoverItem("settings", radius: 7)
             .help("Settings and Quit")
             .accessibilityLabel("Settings")
         }
         .padding(.leading, 16)
-        .padding(.trailing, 12)
+        .padding(.trailing, 6)
         .frame(height: 34)
     }
 

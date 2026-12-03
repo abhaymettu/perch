@@ -8,11 +8,14 @@ import SwiftUI
 struct LampRow: View {
     let lamp: Lamp
     @State private var paletteOpen: Bool
+    /// The colours' own glass, inside the panel's.
+    @State private var paletteHover: HoverField
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(lamp: Lamp, paletteOpen: Bool = false) {
+    init(lamp: Lamp, paletteOpen: Bool = false, paletteHover: HoverField = HoverField()) {
         self.lamp = lamp
         _paletteOpen = State(initialValue: paletteOpen)
+        _paletteHover = State(initialValue: paletteHover)
     }
 
     var body: some View {
@@ -47,7 +50,8 @@ struct LampRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(PanelRowButtonStyle())
+            .buttonStyle(PanelRowButtonStyle(id: "lamp"))
+            .environment(\.hoverTint, glassTint)
             .disabled(!lamp.canCommand)
             .overlay(alignment: .trailing) {
                 if reachable {
@@ -71,7 +75,7 @@ struct LampRow: View {
                     BrightnessCapsule(percent: lamp.displayedSetting?.brightness ?? lamp.remembered.brightness) { percent in
                         Task { await lamp.setBrightness(percent) }
                     }
-                    LampPalette(selected: lamp.displayedOn ? lamp.displayedSetting?.preset : nil) { preset in
+                    LampPalette(selected: lamp.displayedOn ? lamp.displayedSetting?.preset : nil, hover: paletteHover) { preset in
                         Task { await lamp.pick(preset) }
                     }
                 }
@@ -82,13 +86,21 @@ struct LampRow: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .perchPanelWillOpen)) { _ in
             paletteOpen = false
+            paletteHover.reset()
         }
+    }
+
+    /// While the lamp is on, the row's glass picks up its colour, faintly.
+    /// Decoration only: the line under the title says the colour in words.
+    private var glassTint: Color? {
+        guard lamp.displayedOn, let preset = lamp.displayedSetting?.preset else { return nil }
+        return Color(hex: preset.swatch)
     }
 
     private var reachable: Bool { lamp.reading?.canCommand == true }
 
     private func toggle(palette open: Bool) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { paletteOpen = open }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.9)) { paletteOpen = open }
     }
 
     private var help: String {
@@ -233,6 +245,7 @@ private struct BrightnessCapsule: View {
 /// its choice.
 private struct LampPalette: View {
     let selected: LampPreset?
+    let hover: HoverField
     let pick: (LampPreset) -> Void
 
     var body: some View {
@@ -241,6 +254,7 @@ private struct LampPalette: View {
                 PaletteEntry(preset: preset, on: preset == selected) { pick(preset) }
             }
         }
+        .hoverSurface(hover)
         .padding(3)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.meterTrack.opacity(0.6)))
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.panelStroke, lineWidth: 0.5))
@@ -251,7 +265,6 @@ private struct PaletteEntry: View {
     let preset: LampPreset
     let on: Bool
     let action: () -> Void
-    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
@@ -266,12 +279,10 @@ private struct PaletteEntry: View {
             .frame(height: 24)
             .background {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(on ? Color.meterFill : (hovered ? Color.rowHover : .clear))
+                    .fill(on ? Color.meterFill : .clear)
             }
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
+        .buttonStyle(GlassButtonStyle(id: preset.rawValue, radius: 6))
         .accessibilityLabel(preset.longName)
         .accessibilityAddTraits(on ? .isSelected : [])
     }

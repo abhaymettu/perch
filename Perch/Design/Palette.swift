@@ -37,6 +37,13 @@ extension Color {
     static let panelDivider = adaptiveAlpha("divider", light: (0x000000, 0.08), dark: (0xFFFFFF, 0.09))
     static let rowHover = adaptiveAlpha("rowHover", light: (0x000000, 0.045), dark: (0xFFFFFF, 0.06))
     static let rowPress = adaptiveAlpha("rowPress", light: (0x000000, 0.08), dark: (0xFFFFFF, 0.10))
+    /// The hover glass: a faint body, a sheen and a lit rim where the pointer
+    /// is, a quiet rim elsewhere. White light on both panels; on the light one
+    /// the body is a shade darker so the light has something to lift.
+    static let hoverGlass = adaptiveAlpha("hoverGlass", light: (0x000000, 0.04), dark: (0xFFFFFF, 0.05))
+    static let hoverSheen = adaptiveAlpha("hoverSheen", light: (0xFFFFFF, 0.42), dark: (0xFFFFFF, 0.08))
+    static let hoverRimLit = adaptiveAlpha("hoverRimLit", light: (0xFFFFFF, 0.95), dark: (0xFFFFFF, 0.30))
+    static let hoverRim = adaptiveAlpha("hoverRim", light: (0x000000, 0.06), dark: (0xFFFFFF, 0.06))
     static let meterTrack = adaptiveAlpha("meterTrack", light: (0x000000, 0.09), dark: (0xFFFFFF, 0.12))
     static let meterFill = adaptive("meterFill", light: 0x3A3D44, dark: 0xE6E7EA)
 
@@ -74,35 +81,6 @@ struct PerchHairline: View {
             .fill(Color.panelDivider)
             .frame(height: 1)
             .accessibilityHidden(true)
-    }
-}
-
-/// A full-width row that reads as one target: a soft fill on hover, a firmer
-/// one while pressed, both instant on the way in and quick on the way out.
-struct PanelRowButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        PanelRowBody(label: configuration.label, isPressed: configuration.isPressed)
-    }
-}
-
-private struct PanelRowBody<Label: View>: View {
-    let label: Label
-    let isPressed: Bool
-    @State private var hovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        label
-            .padding(.horizontal, 10)
-            .padding(.top, 10)
-            .padding(.bottom, 11)
-            .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isPressed ? Color.rowPress : (hovered ? Color.rowHover : .clear))
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .onHover { hovered = $0 }
-            .animation(reduceMotion || isPressed || hovered ? nil : .easeOut(duration: 0.15), value: hovered)
     }
 }
 

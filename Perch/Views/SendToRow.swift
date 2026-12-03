@@ -36,7 +36,7 @@ struct SendToRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(PanelRowButtonStyle())
+        .buttonStyle(PanelRowButtonStyle(id: "sendTo"))
         .disabled(targets.targets.count < 2)
         .help(help)
         .accessibilityRepresentation {

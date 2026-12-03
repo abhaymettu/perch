@@ -17,6 +17,10 @@ struct PreviewScenario {
     /// Nil: a Mac without the lamp bridge, so no lamp row.
     var lamp: LampReading?
     var lampPaletteOpen = false
+    /// A panel item under a still pointer, at this point in its own space.
+    var hover: String?
+    var hoverPoint = CGPoint(x: 150, y: 20)
+    var paletteHover: LampPreset?
 
     var targets: MessageTargets {
         let names = ProcessInfo.processInfo.environment["PERCH_TARGET_NAMES"]?.split(separator: ",").map(String.init) ?? sendTo
@@ -33,6 +37,18 @@ struct PreviewScenario {
 extension PreviewScenario {
 
     static let all: [PreviewScenario] = [accounts, mainPicked, mainSignedOut, secondStale, normal, unavailable]
+
+    /// `PERCH_UI_PREVIEW=hover`: the glass on a switch row, on the lamp row
+    /// tinted by an on lamp, on a colour, and on an account.
+    static let hovers: [PreviewScenario] = [
+        PreviewScenario(name: "hover no sleep", limits: normal.limits, lamp: .off, hover: "noSleep", hoverPoint: CGPoint(x: 230, y: 14)),
+        PreviewScenario(name: "hover lamp, amber on", limits: normal.limits,
+                        lamp: .on(LampSetting(preset: .amber, brightness: 80)), hover: "lamp", hoverPoint: CGPoint(x: 70, y: 22)),
+        PreviewScenario(name: "hover colour", limits: normal.limits, lamp: .on(LampSetting(preset: .sky, brightness: 70)),
+                        lampPaletteOpen: true, paletteHover: .coral),
+        PreviewScenario(name: "hover account", accounts: pair(), menuBarAccount: "acct2", lamp: .off,
+                        hover: "account.acct1", hoverPoint: CGPoint(x: 260, y: 30)),
+    ]
 
     private static func resets(in hours: Double) -> Date {
         Date().addingTimeInterval(hours * 3600)
@@ -142,7 +158,7 @@ enum PreviewHarness {
     @MainActor static func present() {
         if ProcessInfo.processInfo.environment["PERCH_UI_PREVIEW"] == "hero" { return presentHero() }
         let gap: CGFloat = 26
-        let scenarios = PreviewScenario.all
+        let scenarios = ProcessInfo.processInfo.environment["PERCH_UI_PREVIEW"] == "hover" ? PreviewScenario.hovers : PreviewScenario.all
         let width = (UsagePopup.panelWidth + gap) * CGFloat(scenarios.count) + gap
         let height: CGFloat = 560
 
@@ -153,7 +169,9 @@ enum PreviewHarness {
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: true)
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: false)
                         UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: scenario.noSleep), lamp: Lamp(frozen: scenario.lamp),
-                                   targets: scenario.targets, lampPaletteOpen: scenario.lampPaletteOpen)
+                                   targets: scenario.targets, lampPaletteOpen: scenario.lampPaletteOpen,
+                                   hover: HoverField(frozen: scenario.hover, at: scenario.hoverPoint),
+                                   lampPaletteHover: HoverField(frozen: scenario.paletteHover?.rawValue, at: CGPoint(x: 30, y: 8)))
                             .fixedSize(horizontal: false, vertical: true)
                         Text(scenario.name.uppercased())
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))

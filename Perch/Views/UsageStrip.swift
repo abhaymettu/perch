@@ -47,7 +47,7 @@ struct UsageStrip: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(PanelRowButtonStyle())
+        .buttonStyle(PanelRowButtonStyle(id: "usage"))
         .help([Optional("Open usage settings"), monitor.error].compactMap { $0 }.joined(separator: " · "))
         .accessibilityHint("Open usage settings")
     }
