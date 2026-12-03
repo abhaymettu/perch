@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// The lamp switch, built like No Sleep's: the whole row turns it on or off,
-/// the switch is the picture of the state. The chip by the switch opens the
-/// colours under the row. Every colour is said in words: the line under the
-/// title names what the lamp shows, and each palette entry carries its name.
+/// the switch is the picture of the state. The chip by the switch opens
+/// brightness and the colours under the row. Every colour is said in words:
+/// the line under the title names what the lamp shows and how bright, and each
+/// palette entry carries its name.
 struct LampRow: View {
     let lamp: Lamp
     @State private var paletteOpen: Bool
@@ -50,7 +51,7 @@ struct LampRow: View {
             .disabled(!lamp.canCommand)
             .overlay(alignment: .trailing) {
                 if reachable {
-                    ColourChip(preset: lamp.displayedPreset, open: paletteOpen) { toggle(palette: !paletteOpen) }
+                    ColourChip(preset: lamp.displayedSetting?.preset, open: paletteOpen) { toggle(palette: !paletteOpen) }
                         .disabled(!lamp.canCommand)
                         // Row padding, the switch, the gap between them.
                         .padding(.trailing, 10 + PerchSwitch.width + 10)
@@ -66,13 +67,17 @@ struct LampRow: View {
             }
 
             if paletteOpen && reachable {
-                LampPalette(selected: lamp.displayedOn ? lamp.displayedPreset : nil) { preset in
-                    toggle(palette: false)
-                    Task { await lamp.pick(preset) }
+                VStack(spacing: 6) {
+                    BrightnessCapsule(percent: lamp.displayedSetting?.brightness ?? lamp.remembered.brightness) { percent in
+                        Task { await lamp.setBrightness(percent) }
+                    }
+                    LampPalette(selected: lamp.displayedOn ? lamp.displayedSetting?.preset : nil) { preset in
+                        Task { await lamp.pick(preset) }
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.bottom, 9)
-                .transition(.opacity)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .perchPanelWillOpen)) { _ in
@@ -97,7 +102,7 @@ struct LampRow: View {
     @ViewBuilder private var detail: some View {
         if let pending = lamp.pending {
             Text(pending == .off ? "Turning off…"
-                 : lamp.reading?.isOn == true ? "Changing to \(pending.preset?.longName ?? "colour")…"
+                 : lamp.reading?.isOn == true ? "\(Self.describe(pending.setting))…"
                  : "Turning on…")
                 .foregroundStyle(Color.inkFaint)
         } else if let problem = lamp.problem {
@@ -116,8 +121,13 @@ struct LampRow: View {
         case .bridgeOffline: "Bridge offline"
         case .noSignal: "No signal"
         case .off: "Off"
-        case let .on(preset): preset?.longName ?? "On"
+        case let .on(setting): Self.describe(setting)
         }
+    }
+
+    private static func describe(_ setting: LampSetting?) -> String {
+        guard let setting else { return "On" }
+        return "\(setting.preset.longName) · \(setting.brightness)%"
     }
 }
 
@@ -147,9 +157,74 @@ private struct ColourChip: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .help("Colour")
-        .accessibilityLabel("Colour, \(preset?.longName ?? "other")")
+        .help("Brightness and colour")
+        .accessibilityLabel("Brightness and colour, \(preset?.longName ?? "other")")
         .accessibilityAddTraits(open ? .isSelected : [])
+    }
+}
+
+/// Brightness as a Control Center capsule: the fill is the level, the number
+/// beside it says it. The fill follows the pointer 1:1 and the lamp hears only
+/// the release, so a drag is one command.
+private struct BrightnessCapsule: View {
+    let percent: Int
+    let commit: (Int) -> Void
+    @State private var dragging: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let height: CGFloat = 22
+    private static let range = LampSetting.range
+
+    private var shown: Int { dragging ?? percent }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            GeometryReader { geo in
+                let fill = max(Self.height, geo.size.width * CGFloat(shown) / 100)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.meterTrack)
+                    Capsule().fill(Color.meterFill).frame(width: fill)
+                    Image(systemName: shown < 50 ? "sun.min.fill" : "sun.max.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(fill > 26 ? Color.panelBase : Color.inkMuted)
+                        .frame(width: Self.height)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .overlay(Capsule().strokeBorder(Color.panelStroke, lineWidth: 0.5))
+                .contentShape(Capsule())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { dragging = Self.percent(at: $0.location.x, width: geo.size.width) }
+                        .onEnded { value in
+                            let final = Self.percent(at: value.location.x, width: geo.size.width)
+                            dragging = nil
+                            if final != percent { commit(final) }
+                        }
+                )
+            }
+            .frame(height: Self.height)
+
+            Text("\(shown)%")
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(Color.inkMuted)
+                .frame(width: 34, alignment: .trailing)
+        }
+        // Only a change from elsewhere glides; under the pointer it is 1:1.
+        .animation(dragging == nil && !reduceMotion ? .spring(response: 0.25, dampingFraction: 1) : nil, value: shown)
+        .accessibilityElement()
+        .accessibilityLabel("Brightness")
+        .accessibilityValue("\(shown) percent")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: commit(LampSetting.clamp(percent + 10))
+            case .decrement: commit(LampSetting.clamp(percent - 10))
+            @unknown default: break
+            }
+        }
+    }
+
+    private static func percent(at x: CGFloat, width: CGFloat) -> Int {
+        LampSetting.clamp(Int((x / max(width, 1) * 100).rounded()))
     }
 }
 

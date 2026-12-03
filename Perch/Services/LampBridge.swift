@@ -9,7 +9,7 @@ import Foundation
 /// Foundation only, so `Scripts/test-lamp.sh` can compile it on its own
 /// against a stand-in bridge.
 
-/// A named setting. The name is the meaning; the swatch only hints at it.
+/// A named colour. The name is the meaning; the swatch only hints at it.
 enum LampPreset: String, CaseIterable, Sendable {
     case warm, cool, amber, coral, sky, violet
 
@@ -33,15 +33,14 @@ enum LampPreset: String, CaseIterable, Sendable {
         }
     }
 
-    /// Full brightness, so every preset is as bright as the warm default.
-    var command: LampCommand {
+    func command(brightness: Int) -> LampCommand {
         switch self {
-        case .warm: .white(temperature: 0, brightness: 100)
-        case .cool: .white(temperature: 100, brightness: 100)
-        case .amber: .hsv(hue: 35, saturation: 100, value: 100)
-        case .coral: .hsv(hue: 8, saturation: 75, value: 100)
-        case .sky: .hsv(hue: 200, saturation: 70, value: 100)
-        case .violet: .hsv(hue: 275, saturation: 65, value: 100)
+        case .warm: .white(temperature: 0, brightness: brightness)
+        case .cool: .white(temperature: 100, brightness: brightness)
+        case .amber: .hsv(hue: 35, saturation: 100, value: brightness)
+        case .coral: .hsv(hue: 8, saturation: 75, value: brightness)
+        case .sky: .hsv(hue: 200, saturation: 70, value: brightness)
+        case .violet: .hsv(hue: 275, saturation: 65, value: brightness)
         }
     }
 
@@ -58,26 +57,52 @@ enum LampPreset: String, CaseIterable, Sendable {
         case .violet: 0x7B4FB3
         }
     }
+}
 
-    /// The preset a readback shows, or nil for a setting none of them names.
-    /// White is rgb 0 with the warm and cool channels; a colour is the hue of
-    /// its rgb, which the lamp scales by brightness without turning.
-    static func matching(rgb: [Int], ww: Int, cw: Int) -> LampPreset? {
+/// A colour at a brightness: what On brings back, and what a readback shows.
+struct LampSetting: Equatable, Sendable {
+    var preset: LampPreset
+    /// Percent. Not below 5: under it the lamp's colours are too dim to read
+    /// back as themselves.
+    var brightness: Int {
+        didSet { brightness = Self.clamp(brightness) }
+    }
+
+    init(preset: LampPreset, brightness: Int) {
+        self.preset = preset
+        self.brightness = Self.clamp(brightness)
+    }
+
+    static let range = 5...100
+    /// Before anything was ever picked: warm white, full.
+    static let first = LampSetting(preset: .warm, brightness: 100)
+
+    static func clamp(_ value: Int) -> Int { min(max(value, range.lowerBound), range.upperBound) }
+
+    var command: LampCommand { preset.command(brightness: brightness) }
+
+    /// The setting a readback shows, or nil for a colour no preset names.
+    /// White is rgb 0 with the warm and cool channels, whose sum is the
+    /// brightness; a colour is the hue of its rgb, which the lamp scales by
+    /// brightness without turning, so its brightest channel is the brightness.
+    static func reading(rgb: [Int], ww: Int, cw: Int) -> LampSetting? {
         guard rgb.count == 3, let high = rgb.max(), let low = rgb.min() else { return nil }
         if high <= 3 {
             guard ww + cw > 0 else { return nil }
-            return cw > ww ? .cool : .warm
+            return LampSetting(preset: cw > ww ? .cool : .warm, brightness: percent(ww + cw))
         }
-        guard high - low > 8 else { return nil }
+        guard high - low >= 4 else { return nil }
         let hue = Self.hue(r: Double(rgb[0]), g: Double(rgb[1]), b: Double(rgb[2]))
-        let colours = allCases.compactMap { preset -> (LampPreset, Double)? in
-            guard case let .hsv(h, _, _) = preset.command else { return nil }
+        let colours = LampPreset.allCases.compactMap { preset -> (LampPreset, Double)? in
+            guard case let .hsv(h, _, _) = preset.command(brightness: 100) else { return nil }
             let d = abs(hue - Double(h)).truncatingRemainder(dividingBy: 360)
             return (preset, min(d, 360 - d))
         }
         guard let nearest = colours.min(by: { $0.1 < $1.1 }), nearest.1 <= 20 else { return nil }
-        return nearest.0
+        return LampSetting(preset: nearest.0, brightness: percent(high))
     }
+
+    private static func percent(_ channel: Int) -> Int { Int((Double(min(channel, 255)) * 100 / 255).rounded()) }
 
     private static func hue(r: Double, g: Double, b: Double) -> Double {
         let high = max(r, g, b), span = high - min(r, g, b)
@@ -91,7 +116,7 @@ enum LampPreset: String, CaseIterable, Sendable {
 }
 
 /// What the bridge accepts. Plain `on` is never sent: it brings back whatever
-/// the lamp last had, and on means warm white unless a colour was picked.
+/// the lamp last had, and On means the remembered setting.
 enum LampCommand: Equatable, Sendable {
     case off
     case white(temperature: Int, brightness: Int)
@@ -106,12 +131,22 @@ enum LampCommand: Equatable, Sendable {
         return (try? JSONSerialization.data(withJSONObject: ["cmd": cmd, "args": args], options: [.sortedKeys])) ?? Data()
     }
 
-    var preset: LampPreset? { LampPreset.allCases.first { $0.command == self } }
+    /// The setting this command asks for; nil for off.
+    var setting: LampSetting? {
+        let brightness: Int = switch self {
+        case .off: 0
+        case let .white(_, b): b
+        case let .hsv(_, _, v): v
+        }
+        return LampPreset.allCases.first { $0.command(brightness: brightness) == self }
+            .map { LampSetting(preset: $0, brightness: brightness) }
+    }
 }
 
 /// The lamp as the bridge last read it.
 enum LampReading: Equatable, Sendable {
-    case on(LampPreset?)
+    /// Nil: a colour no preset names.
+    case on(LampSetting?)
     case off
     /// The bridge is up but the lamp is not advertising: unplugged, switched
     /// off at the wall, or out of range.
@@ -135,7 +170,7 @@ enum LampReading: Equatable, Sendable {
         let rgb = (state["rgb"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } ?? []
         let ww = (state["ww"] as? NSNumber)?.intValue ?? 0
         let cw = (state["cw"] as? NSNumber)?.intValue ?? 0
-        return .on(LampPreset.matching(rgb: rgb, ww: ww, cw: cw))
+        return .on(LampSetting.reading(rgb: rgb, ww: ww, cw: cw))
     }
 }
 

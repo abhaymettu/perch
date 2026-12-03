@@ -24,14 +24,14 @@ guard let bridge = LampBridge.local(environment: env) else { print("FAIL token f
 
 write("token", "first-token\n")
 write("state.json", #"{"serve":"up","state":{"present":true,"power_on":true,"rgb":[0,0,0],"ww":255,"cw":0},"age_ms":400}"#)
-check("reads warm white", await bridge.reading() == .on(.warm))
+check("reads warm white, full", await bridge.reading() == .on(.first))
 let get = seen()
 check("GET carries the token", get["token_ok"] as? Bool == true)
 check("GET has no Origin", get["origin"] is NSNull)
 check("GET goes to loopback", get["host"] as? String == "127.0.0.1:\(port)")
 
 write("status", "VERIFIED")
-let outcome = await bridge.send(LampPreset.warm.command)
+let outcome = await bridge.send(LampSetting.first.command)
 check("warm is sent as white 0 100", seen()["body"] as? String == #"{"args":[0,100],"cmd":"white"}"#)
 check("VERIFIED is confirmed", outcome.verified && outcome.problem == nil)
 

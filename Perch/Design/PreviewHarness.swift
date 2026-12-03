@@ -41,7 +41,7 @@ extension PreviewScenario {
     static let normal = PreviewScenario(name: "single account", limits: [
         UsageLimit(kind: "weekly_all", percent: 37, severity: "normal", resetsAt: resets(in: 70), modelName: nil),
         UsageLimit(kind: "weekly_scoped", percent: 6, severity: "normal", resetsAt: resets(in: 70), modelName: "Fable"),
-    ], lamp: .on(.sky), lampPaletteOpen: true)
+    ], lamp: .on(LampSetting(preset: .sky, brightness: 70)), lampPaletteOpen: true)
 
     /// The 2026-11-02 shape: both accounts on Ultra, no session window, the
     /// Main account's week spent until Thursday, the Second account the default.
@@ -69,7 +69,7 @@ extension PreviewScenario {
     static let accounts = PreviewScenario(name: "accounts", accounts: pair())
 
     static let mainPicked = PreviewScenario(name: "main picked", accounts: pair(), menuBarAccount: "acct1",
-                                            noSleep: true, sendTo: ["Phone", "Agent"], lamp: .on(.warm))
+                                            noSleep: true, sendTo: ["Phone", "Agent"], lamp: .on(.first))
 
     static let mainSignedOut = PreviewScenario(name: "main signed out", accounts: pair(main: mainSignedOutRow),
                                                menuBarAccount: "acct2", sendTo: ["Phone", "Agent"],
