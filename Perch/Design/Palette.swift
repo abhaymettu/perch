@@ -45,8 +45,6 @@ extension Color {
     static let lensRimSide = adaptiveAlpha("lensRimSide", light: (0x000000, 0.06), dark: (0xFFFFFF, 0.09))
     static let lensRimBottom = adaptiveAlpha("lensRimBottom", light: (0x000000, 0.16), dark: (0xFFFFFF, 0.22))
     static let lensGlint = adaptiveAlpha("lensGlint", light: (0xFFFFFF, 1.0), dark: (0xFFFFFF, 0.9))
-    /// Under a tooltip's material, so its words hold over whatever row it covers.
-    static let tipBody = adaptiveAlpha("tipBody", light: (0xF7F7F9, 0.78), dark: (0x2A2C31, 0.62))
     static let meterTrack = adaptiveAlpha("meterTrack", light: (0x000000, 0.09), dark: (0xFFFFFF, 0.12))
     static let meterFill = adaptive("meterFill", light: 0x3A3D44, dark: 0xE6E7EA)
 

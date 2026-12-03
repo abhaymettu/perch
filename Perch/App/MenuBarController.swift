@@ -56,6 +56,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         Task { await Shell.selfCheck() }
         Task { await NoSleep.selfCheck() }
         Lamp.selfCheck()
+        HoverField.selfCheck()
         MessageTargets.selfCheck() // about 0.6 s, before the harness can write a PNG
 
         if PreviewHarness.isEnabled {

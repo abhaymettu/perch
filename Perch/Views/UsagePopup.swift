@@ -185,8 +185,7 @@ private struct SettingsMenu: View {
         .frame(width: 26, height: 24)
         .contentShape(Rectangle())
         .hoverItem("settings", group: "footer", lens: nil)
-        .glassTip("settings", "Settings and Quit")
-        .accessibilityLabel("Settings")
+        .accessibilityLabel("Settings and Quit")
     }
 }
 

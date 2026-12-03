@@ -48,7 +48,6 @@ struct UsageStrip: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(PanelRowButtonStyle(id: "usage", group: "usage"))
-        .glassTip("usage", [Optional("Open usage settings"), monitor.error].compactMap { $0 }.joined(separator: " · "))
-        .accessibilityHint("Open usage settings")
+        .accessibilityHint([Optional("Open usage settings"), monitor.error].compactMap { $0 }.joined(separator: ". "))
     }
 }

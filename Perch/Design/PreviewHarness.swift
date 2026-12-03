@@ -17,12 +17,11 @@ struct PreviewScenario {
     /// Nil: a Mac without the lamp bridge, so no lamp row.
     var lamp: LampReading?
     var lampPaletteOpen = false
-    /// A panel item under a still pointer, the group it softens, where the
-    /// pointer rests in the panel, and whose tooltip is open.
+    /// A panel item under a still pointer, the group it softens, and where
+    /// the pointer rests in the panel.
     var hover: String?
     var hoverGroup = "utility"
     var hoverPoint: CGPoint?
-    var tip: String?
     var paletteHover: LampPreset?
 
     var targets: MessageTargets {
@@ -42,8 +41,7 @@ extension PreviewScenario {
     static let all: [PreviewScenario] = [accounts, mainPicked, mainSignedOut, secondStale, normal, unavailable]
 
     /// `PERCH_UI_PREVIEW=hover`: the lens on a switch row, on the lamp row
-    /// rimmed in an on lamp's colour, on a colour, on an account, and an
-    /// account's glass tooltip.
+    /// rimmed in an on lamp's colour, on a colour, and on an account.
     static let hovers: [PreviewScenario] = [
         PreviewScenario(name: "hover no sleep", limits: normal.limits, lamp: .off, hover: "noSleep",
                         hoverPoint: CGPoint(x: 210, y: 150)),
@@ -53,9 +51,6 @@ extension PreviewScenario {
                         lampPaletteOpen: true, paletteHover: .coral),
         PreviewScenario(name: "hover account", accounts: pair(), menuBarAccount: "acct2", lamp: .off,
                         hover: "account.acct1", hoverGroup: "accounts", hoverPoint: CGPoint(x: 240, y: 140)),
-        PreviewScenario(name: "glass tooltip", accounts: pair(), menuBarAccount: "acct2", lamp: .off,
-                        hover: "account.acct1", hoverGroup: "accounts", hoverPoint: CGPoint(x: 120, y: 140),
-                        tip: "account.acct1"),
     ]
 
     private static func resets(in hours: Double) -> Date {
@@ -179,7 +174,7 @@ enum PreviewHarness {
                         UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: scenario.noSleep), lamp: Lamp(frozen: scenario.lamp),
                                    targets: scenario.targets, lampPaletteOpen: scenario.lampPaletteOpen,
                                    hover: HoverField(frozen: scenario.hover, group: scenario.hoverGroup,
-                                                     point: scenario.hoverPoint, tip: scenario.tip),
+                                                     point: scenario.hoverPoint),
                                    lampPaletteHover: HoverField(frozen: scenario.paletteHover?.rawValue, group: "palette"))
                             .fixedSize(horizontal: false, vertical: true)
                         Text(scenario.name.uppercased())

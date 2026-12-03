@@ -64,7 +64,7 @@ struct LampRow: View {
                         .padding(.bottom, 1)
                 }
             }
-            .glassTip("lamp", tip)
+            .accessibilityHint(tip ?? "")
             .accessibilityRepresentation {
                 Toggle("Lamp", isOn: Binding(
                     get: { lamp.displayedOn },
@@ -118,8 +118,7 @@ struct LampRow: View {
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.9)) { paletteOpen = open }
     }
 
-    /// What the row cannot say itself: why it is unreachable, or what a
-    /// click turns on.
+    /// For VoiceOver: why the lamp is unreachable, or what a click turns on.
     private var tip: String? {
         switch lamp.reading {
         case .noSignal: "The bridge cannot hear the lamp"
@@ -185,7 +184,6 @@ private struct ColourChip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(ChipLiftStyle())
-        .glassTip("lamp.chip", "Brightness and colour")
         .accessibilityLabel("Brightness and colour, \(preset?.longName ?? "other")")
         .accessibilityAddTraits(open ? .isSelected : [])
     }

@@ -3,116 +3,133 @@ import SwiftUI
 /// Hover as clear glass. At rest everything is at full strength. Under the
 /// pointer the item keeps it and lifts a hair while its neighbours recede,
 /// and one clear lens, all rim and almost no body, glides to it with a glint
-/// where the pointer is. Tooltips are glass too, and wait a moment. Nothing
-/// runs while nothing is hovered.
+/// where the pointer is.
+///
+/// One pointer tracker per surface decides what is hovered, by hit-testing
+/// the items' published frames on every pointer event, so the lens changes
+/// rows on the frame the pointer crosses. A pointer in the hairline gap
+/// between two rows stays with the nearer one; only leaving the surface waits,
+/// briefly. Nothing runs while the pointer is elsewhere.
 @Observable
 final class HoverField {
     private(set) var hovered: String?
     private(set) var hoveredGroup: String?
     /// The pointer in the surface's space, while it is over the surface.
     private(set) var point: CGPoint?
-    /// The item whose tooltip shows, and where the pointer was when it opened.
-    private(set) var tip: String?
-    private(set) var tipPoint: CGPoint = .zero
     @ObservationIgnored let frozen: Bool
-    /// Leaving one item and entering the next crosses the gap between them.
-    /// The exit waits this long so the lens glides across instead of blinking.
+    /// The pointer is moving fast: the lens takes a shorter spring.
+    @ObservationIgnored private(set) var flicking = false
+    @ObservationIgnored private var regions: [String: HoverRegion] = [:]
+    @ObservationIgnored private var lastMove: (point: CGPoint, time: TimeInterval)?
     @ObservationIgnored private var leaving: Task<Void, Never>?
-    /// Items with a tooltip under the pointer, outermost first.
-    @ObservationIgnored private var tipStack: [String] = []
-    @ObservationIgnored private var tipping: Task<Void, Never>?
 
-    static let tipDelay: Duration = .milliseconds(350)
+    /// How far past its edge a row still holds the pointer: the gap between
+    /// rows is a hairline and its padding.
+    static let gapReach: CGFloat = 3
+    static let flickSpeed: CGFloat = 1200
 
     init() { frozen = false }
 
     #if DEBUG
     /// For the preview harness: a fixed hover, deaf to the real pointer.
-    init(frozen hovered: String?, group: String?, point: CGPoint? = nil, tip: String? = nil) {
+    init(frozen hovered: String?, group: String?, point: CGPoint? = nil) {
         self.hovered = hovered
         hoveredGroup = hovered == nil ? nil : group
         self.point = point
-        self.tip = tip
-        tipPoint = point ?? .zero
         frozen = true
     }
     #endif
 
-    func move(_ id: String, group: String) {
-        guard !frozen else { return }
-        leaving?.cancel()
-        leaving = nil
-        if hovered != id {
-            hovered = id
-            hoveredGroup = group
-        }
-    }
-
-    func leave(_ id: String) {
-        guard !frozen, hovered == id else { return }
-        leaving?.cancel()
-        leaving = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(90))
-            guard !Task.isCancelled, let self, self.hovered == id else { return }
-            self.hovered = nil
-            self.hoveredGroup = nil
-        }
-    }
-
+    /// The pointer moved over the surface, or left it (nil).
     func track(_ point: CGPoint?) {
         guard !frozen else { return }
-        self.point = point
-    }
-
-    /// The pointer entered or left an item that has a tooltip. The innermost
-    /// one speaks. The first waits `tipDelay`; once one shows, the next
-    /// follows at once, as the system's do.
-    func tipHover(_ id: String, _ inside: Bool) {
-        guard !frozen else { return }
-        tipStack.removeAll { $0 == id }
-        if inside { tipStack.append(id) }
-        let next = tipStack.last
-        guard next != tip else { return }
-        tipping?.cancel()
-        if tip != nil || next == nil {
-            tipping = Task { @MainActor [weak self] in
-                // A short grace, so crossing a gap does not close and reopen it.
-                try? await Task.sleep(for: .milliseconds(next == nil ? 90 : 0))
+        guard let point else {
+            lastMove = nil
+            leaving?.cancel()
+            leaving = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(40))
                 guard !Task.isCancelled, let self else { return }
-                self.show(tip: self.tipStack.last)
+                self.point = nil
+                self.set(nil)
             }
             return
         }
-        tipping = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.tipDelay)
-            guard !Task.isCancelled, let self else { return }
-            self.show(tip: self.tipStack.last)
+        leaving?.cancel()
+        leaving = nil
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastMove, now > last.time {
+            let speed = hypot(point.x - last.point.x, point.y - last.point.y) / CGFloat(now - last.time)
+            flicking = speed > Self.flickSpeed
         }
+        lastMove = (point, now)
+        self.point = point
+        set(Self.hit(point, in: regions, holding: hovered))
     }
 
-    /// A click answers the question a tooltip would.
-    func dismissTip() {
-        guard !frozen else { return }
-        tipping?.cancel()
-        tip = nil
-    }
-
-    private func show(tip next: String?) {
-        if let next, next != tip, let point { tipPoint = point }
-        tip = next
+    /// The items' frames changed: the row under a still pointer may have too.
+    func layout(_ regions: [String: HoverRegion]) {
+        self.regions = regions
+        guard !frozen, let point else { return }
+        set(Self.hit(point, in: regions, holding: hovered))
     }
 
     /// The panel reopened: whatever was under the pointer when it closed is gone.
     func reset() {
         guard !frozen else { return }
         leaving?.cancel()
-        tipping?.cancel()
-        tipStack = []
-        hovered = nil
-        hoveredGroup = nil
+        lastMove = nil
         point = nil
-        tip = nil
+        set(nil)
     }
+
+    private func set(_ id: String?) {
+        guard id != hovered else { return }
+        hovered = id
+        hoveredGroup = id.flatMap { regions[$0]?.group }
+    }
+
+    /// The item under the point: the smallest frame holding it; else, in a
+    /// gap, the item already hovered if it reaches, else the nearest that does.
+    static func hit(_ point: CGPoint, in regions: [String: HoverRegion], holding current: String?) -> String? {
+        let enabled = regions.filter(\.value.enabled)
+        if let inside = enabled.filter({ $0.value.rect.contains(point) })
+            .min(by: { $0.value.rect.width * $0.value.rect.height < $1.value.rect.width * $1.value.rect.height }) {
+            return inside.key
+        }
+        guard regions.values.allSatisfy({ !$0.rect.contains(point) }) else { return nil }
+        let reach = enabled.filter { $0.value.rect.insetBy(dx: 0, dy: -gapReach).contains(point) }
+        if let current, reach[current] != nil { return current }
+        return reach.min { gap(point, $0.value.rect) < gap(point, $1.value.rect) }?.key
+    }
+
+    private static func gap(_ point: CGPoint, _ rect: CGRect) -> CGFloat {
+        max(rect.minY - point.y, point.y - rect.maxY, 0)
+    }
+
+    #if DEBUG
+    static func selfCheck() {
+        let regions = [
+            "a": HoverRegion(rect: CGRect(x: 0, y: 0, width: 100, height: 40), group: "g", enabled: true),
+            "b": HoverRegion(rect: CGRect(x: 0, y: 45, width: 100, height: 40), group: "g", enabled: true),
+            "off": HoverRegion(rect: CGRect(x: 0, y: 90, width: 100, height: 40), group: "g", enabled: false),
+            "chip": HoverRegion(rect: CGRect(x: 10, y: 50, width: 20, height: 20), group: "p", enabled: true),
+        ]
+        assert(hit(CGPoint(x: 50, y: 20), in: regions, holding: nil) == "a", "inside a row")
+        assert(hit(CGPoint(x: 15, y: 55), in: regions, holding: "b") == "chip", "the smaller frame wins")
+        assert(hit(CGPoint(x: 50, y: 42), in: regions, holding: "a") == "a", "a gap keeps the hovered row")
+        assert(hit(CGPoint(x: 50, y: 42), in: regions, holding: "b") == "b", "from either side")
+        assert(hit(CGPoint(x: 50, y: 43.5), in: regions, holding: nil) == "b", "else the nearer row")
+        assert(hit(CGPoint(x: 50, y: 100), in: regions, holding: "b") == nil, "a disabled row holds nothing")
+        assert(hit(CGPoint(x: 50, y: 200), in: regions, holding: "b") == nil, "past every row, nothing")
+    }
+    #endif
+}
+
+/// An item's frame in its surface, and what hovering it means.
+struct HoverRegion: Equatable {
+    let rect: CGRect
+    let group: String
+    let enabled: Bool
 }
 
 extension EnvironmentValues {
@@ -125,6 +142,8 @@ extension EnvironmentValues {
 
 private struct HoverTarget {
     let anchor: Anchor<CGRect>
+    let group: String
+    let enabled: Bool
     /// The lens's corner radius; nil draws no lens for this item.
     let lens: CGFloat?
     let tint: Color?
@@ -138,17 +157,9 @@ private struct HoverTargetsKey: PreferenceKey {
     }
 }
 
-private struct HoverTipsKey: PreferenceKey {
-    static var defaultValue: [String: String] { [:] }
-
-    static func reduce(value: inout [String: String], nextValue: () -> [String: String]) {
-        value.merge(nextValue()) { $1 }
-    }
-}
-
 extension View {
-    /// Draws the lens and the tooltips for every item inside, and keeps them
-    /// from the surface around this one.
+    /// Tracks the pointer and draws the lens for every item inside, and keeps
+    /// them from the surface around this one.
     func hoverSurface(_ field: HoverField) -> some View {
         environment(\.hoverField, field)
             .backgroundPreferenceValue(HoverTargetsKey.self) { targets in
@@ -156,11 +167,7 @@ extension View {
                     HoverLens(field: field, targets: targets, proxy: proxy)
                 }
             }
-            .overlayPreferenceValue(HoverTipsKey.self) { tips in
-                GeometryReader { proxy in
-                    GlassTipLayer(field: field, tips: tips, size: proxy.size)
-                }
-            }
+            .contentShape(Rectangle())
             .onContinuousHover(coordinateSpace: .local) { phase in
                 switch phase {
                 case let .active(point): field.track(point)
@@ -168,11 +175,10 @@ extension View {
                 }
             }
             .transformPreference(HoverTargetsKey.self) { $0 = [:] }
-            .transformPreference(HoverTipsKey.self) { $0 = [:] }
     }
 
-    /// Tracks the pointer over this item. `lens: nil` lifts the item without
-    /// moving the lens to it.
+    /// Publishes this item's frame to its surface. `lens: nil` lifts the item
+    /// without moving the lens to it.
     func hoverItem(_ id: String, group: String, lens: CGFloat?) -> some View {
         modifier(HoverItem(id: id, group: group, lens: lens))
     }
@@ -186,12 +192,6 @@ extension View {
     /// The icon of the hovered item steps forward a little.
     func hoverLift() -> some View {
         modifier(HoverLift())
-    }
-
-    /// A glass tooltip, after a moment's hover. Nil or empty shows none. The
-    /// text doubles as the accessibility hint.
-    func glassTip(_ id: String, _ text: String?) -> some View {
-        modifier(GlassTip(id: id, text: text?.isEmpty == false ? text : nil))
     }
 }
 
@@ -207,10 +207,7 @@ private struct HoverItem: ViewModifier {
         content
             .environment(\.focusHovered, field?.hovered == id)
             .anchorPreference(key: HoverTargetsKey.self, value: .bounds) {
-                [id: HoverTarget(anchor: $0, lens: lens, tint: tint)]
-            }
-            .onHover { inside in
-                if inside && isEnabled { field?.move(id, group: group) } else { field?.leave(id) }
+                [id: HoverTarget(anchor: $0, group: group, enabled: isEnabled, lens: lens, tint: tint)]
             }
     }
 }
@@ -226,7 +223,7 @@ private struct HoverDims: ViewModifier {
         let dimmed = field?.hoveredGroup == group && hovered != id && hovered?.hasPrefix(id + ".") != true
         content
             .opacity(dimmed ? 0.68 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: dimmed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: dimmed)
     }
 }
 
@@ -239,24 +236,7 @@ private struct HoverLift: ViewModifier {
         content
             .scaleEffect(lifted ? 1.07 : 1)
             .offset(x: lifted ? 1.5 : 0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: lifted)
-    }
-}
-
-private struct GlassTip: ViewModifier {
-    let id: String
-    let text: String?
-    @Environment(\.hoverField) private var field
-
-    func body(content: Content) -> some View {
-        if let text {
-            content
-                .transformPreference(HoverTipsKey.self) { $0[id] = text }
-                .onHover { field?.tipHover(id, $0) }
-                .accessibilityHint(text)
-        } else {
-            content
-        }
+            .animation(.spring(response: 0.16, dampingFraction: 0.85), value: lifted)
     }
 }
 
@@ -308,11 +288,10 @@ private struct PressBody<Label: View>: View {
         let scale: CGFloat = reduceMotion ? 1 : isPressed ? pressScale : hovered ? hoverScale : 1
         label
             .scaleEffect(scale)
-            .animation(.spring(response: 0.2, dampingFraction: 0.9), value: scale)
+            .animation(.spring(response: 0.16, dampingFraction: 0.9), value: scale)
             .contentShape(Rectangle())
             .hoverItem(id, group: group, lens: lens)
             .modifier(OptionalDims(id: id, group: group, on: dims))
-            .onChange(of: isPressed) { _, down in if down { field?.dismissTip() } }
     }
 }
 
@@ -328,10 +307,11 @@ private struct OptionalDims: ViewModifier {
 
 /// The lens: a clear shape the size of the hovered item. Its body is a faint
 /// sheen at the top fading to nothing; what shows is the rim, a catchlight
-/// along the top edge and a reflection along the bottom, with a glint where
-/// the pointer is. It springs between items, fades in from a hair smaller,
-/// and fades out. With Reduce Motion it only appears and disappears, and the
-/// glint stays centred.
+/// along the top edge and a reflection along the bottom, with a glint that
+/// sits over the pointer on every frame. It moves between items on a short,
+/// critically damped spring, shorter still on a flick, fades in from a hair
+/// smaller, and fades out. With Reduce Motion it only appears and
+/// disappears, and the glint stays centred.
 private struct HoverLens: View {
     let field: HoverField
     let targets: [String: HoverTarget]
@@ -356,6 +336,10 @@ private struct HoverLens: View {
         return Placement(rect: proxy[target.anchor], radius: lens)
     }
 
+    private var regions: [String: HoverRegion] {
+        targets.mapValues { HoverRegion(rect: proxy[$0.anchor], group: $0.group, enabled: $0.enabled) }
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let top = tint ?? Color.lensRimTop
@@ -377,9 +361,10 @@ private struct HoverLens: View {
         .position(x: frame.midX, y: frame.midY)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        .onChange(of: regions, initial: true) { _, new in field.layout(new) }
         .onChange(of: placement, initial: true) { _, new in show(new, tint: target?.tint) }
         .onChange(of: target?.tint) { _, new in
-            withAnimation(reduceMotion || field.frozen ? nil : .easeOut(duration: 0.16)) { tint = new }
+            withAnimation(reduceMotion || field.frozen ? nil : .easeOut(duration: 0.12)) { tint = new }
         }
     }
 
@@ -392,11 +377,11 @@ private struct HoverLens: View {
     private func show(_ new: Placement?, tint newTint: Color?) {
         let instant = reduceMotion || field.frozen
         guard let new else {
-            withAnimation(instant ? nil : .easeOut(duration: 0.18)) { visible = false }
+            withAnimation(instant ? nil : .easeOut(duration: 0.12)) { visible = false }
             return
         }
         if visible && !instant {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+            withAnimation(.spring(response: field.flicking ? 0.08 : 0.11, dampingFraction: 0.92)) {
                 frame = new.rect
                 radius = new.radius
                 tint = newTint
@@ -410,74 +395,6 @@ private struct HoverLens: View {
             radius = new.radius
             tint = newTint
         }
-        withAnimation(instant ? nil : .easeOut(duration: 0.16)) { visible = true }
-    }
-}
-
-/// The tooltip layer: one glass capsule under the pointer, or above it near
-/// the bottom, and always inside the surface's edges.
-private struct GlassTipLayer: View {
-    let field: HoverField
-    let tips: [String: String]
-    let size: CGSize
-
-    @State private var tipSize: CGSize = .zero
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let text = field.tip.flatMap { tips[$0] }
-        // One bubble. Opening and closing animate; moving from one item's tip
-        // to the next swaps in place, as the system's do, so no copies linger.
-        ZStack(alignment: .topLeading) {
-            if let text {
-                GlassTipBubble(text: text, maxWidth: max(size.width - 24, 80))
-                    .onGeometryChange(for: CGSize.self, of: \.size) { tipSize = $0 }
-                    .position(position)
-                    .transition(reduceMotion ? .opacity
-                                : .opacity.combined(with: .offset(y: -3)).combined(with: .scale(scale: 0.97, anchor: .top)))
-            }
-        }
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.26, dampingFraction: 0.86), value: text != nil)
-        .allowsHitTesting(false)
-    }
-
-    private var position: CGPoint {
-        let point = field.tipPoint
-        let half = tipSize.width / 2
-        let x = min(max(point.x, half + 6), size.width - half - 6)
-        let below = point.y + 20 + tipSize.height / 2
-        let y = below + tipSize.height / 2 + 6 <= size.height ? below : point.y - 12 - tipSize.height / 2
-        return CGPoint(x: x, y: max(y, tipSize.height / 2 + 6))
-    }
-}
-
-private struct GlassTipBubble: View {
-    let text: String
-    let maxWidth: CGFloat
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        Text(text)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(Color.ink)
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .frame(maxWidth: maxWidth)
-            .fixedSize()
-            .background {
-                ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(Color.tipBody)
-                    shape.fill(LinearGradient(colors: [.lensSheen, .clear], startPoint: .top, endPoint: .center))
-                    shape.strokeBorder(LinearGradient(colors: [.lensRimTop, .lensRimSide, .lensRimBottom],
-                                                      startPoint: .top, endPoint: .bottom),
-                                       lineWidth: scheme == .dark ? 0.75 : 1)
-                }
-                .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.14), radius: 8, y: 3)
-            }
+        withAnimation(instant ? nil : .easeOut(duration: 0.10)) { visible = true }
     }
 }

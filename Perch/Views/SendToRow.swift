@@ -39,7 +39,7 @@ struct SendToRow: View {
         }
         .buttonStyle(PanelRowButtonStyle(id: "sendTo", group: "utility"))
         .disabled(targets.targets.count < 2)
-        .glassTip("sendTo", help)
+        .accessibilityHint(help ?? "")
         .accessibilityRepresentation {
             Picker("Send to", selection: Binding(
                 get: { targets.selected ?? "" },
@@ -57,7 +57,7 @@ struct SendToRow: View {
         targets.select(names[(at + 1) % names.count])
     }
 
-    /// Only what the line under the title does not already say.
+    /// For VoiceOver: only what the line under the title does not already say.
     private var help: String? {
         guard targets.selected != nil else { return "Targets come from targets.json" }
         return targets.targets.count > 1 ? "Click for the next target" : nil
