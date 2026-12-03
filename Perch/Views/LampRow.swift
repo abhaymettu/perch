@@ -8,9 +8,10 @@ import SwiftUI
 struct LampRow: View {
     let lamp: Lamp
     @State private var paletteOpen: Bool
-    /// The colours' own glass, inside the panel's.
+    /// The colours' own hover, inside the panel's.
     @State private var paletteHover: HoverField
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
 
     init(lamp: Lamp, paletteOpen: Bool = false, paletteHover: HoverField = HoverField()) {
         self.lamp = lamp
@@ -29,6 +30,7 @@ struct LampRow: View {
                         .foregroundStyle(lamp.displayedOn ? Color.ink : Color.inkMuted)
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 20)
+                        .hoverLift()
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 1) {
@@ -50,8 +52,8 @@ struct LampRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(PanelRowButtonStyle(id: "lamp"))
-            .environment(\.hoverTint, glassTint)
+            .buttonStyle(PanelRowButtonStyle(id: "lamp", group: "utility", dims: false))
+            .environment(\.hoverTint, tickTint)
             .disabled(!lamp.canCommand)
             .overlay(alignment: .trailing) {
                 if reachable {
@@ -84,17 +86,30 @@ struct LampRow: View {
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
         }
+        // The switch, its chip and the colours soften together.
+        .hoverDims("lamp", group: "utility")
         .onReceive(NotificationCenter.default.publisher(for: .perchPanelWillOpen)) { _ in
             paletteOpen = false
             paletteHover.reset()
         }
     }
 
-    /// While the lamp is on, the row's glass picks up its colour, faintly.
-    /// Decoration only: the line under the title says the colour in words.
-    private var glassTint: Color? {
+    /// While the lamp is on, the hover tick takes its colour. Decoration
+    /// only: the line under the title says the colour in words. The pale
+    /// whites would vanish on the light panel, so there the tick stays ink.
+    private var tickTint: Color? {
         guard lamp.displayedOn, let preset = lamp.displayedSetting?.preset else { return nil }
+        if scheme == .light && Self.luminance(preset.swatch) > 0.55 { return nil }
         return Color(hex: preset.swatch)
+    }
+
+    /// Relative luminance of an sRGB hex colour, 0 for black to 1 for white.
+    static func luminance(_ hex: UInt32) -> Double {
+        func linear(_ shift: UInt32) -> Double {
+            let c = Double((hex >> shift) & 0xFF) / 255
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
     }
 
     private var reachable: Bool { lamp.reading?.canCommand == true }
@@ -151,7 +166,6 @@ private struct ColourChip: View {
     let preset: LampPreset?
     let open: Bool
     let action: () -> Void
-    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
@@ -163,12 +177,11 @@ private struct ColourChip: View {
                     .rotationEffect(.degrees(open ? 180 : 0))
             }
             .frame(width: Self.width, height: Self.height)
-            .background(Capsule().fill(hovered || open ? Color.rowPress : Color.meterTrack))
+            .background(Capsule().fill(open ? Color.rowPress : Color.meterTrack))
             .overlay(Capsule().strokeBorder(Color.panelStroke, lineWidth: 0.5))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
+        .buttonStyle(ChipLiftStyle())
         .help("Brightness and colour")
         .accessibilityLabel("Brightness and colour, \(preset?.longName ?? "other")")
         .accessibilityAddTraits(open ? .isSelected : [])
@@ -282,7 +295,7 @@ private struct PaletteEntry: View {
                     .fill(on ? Color.meterFill : .clear)
             }
         }
-        .buttonStyle(GlassButtonStyle(id: preset.rawValue, radius: 6))
+        .buttonStyle(ChipButtonStyle(id: preset.rawValue))
         .accessibilityLabel(preset.longName)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -299,5 +312,28 @@ private struct Swatch: View {
             .overlay(Circle().strokeBorder(preset == nil ? Color.inkMuted : Color.panelStroke, lineWidth: preset == nil ? 1 : 0.75))
             .frame(width: 10, height: 10)
             .accessibilityHidden(true)
+    }
+}
+
+/// A lone chip: it grows a touch under the pointer and gives under a press.
+/// No fill changes; the panel's tick stays with the row.
+private struct ChipLiftStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ChipLiftBody(label: configuration.label, isPressed: configuration.isPressed)
+    }
+}
+
+private struct ChipLiftBody<Label: View>: View {
+    let label: Label
+    let isPressed: Bool
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let scale: CGFloat = reduceMotion ? 1 : isPressed ? 0.95 : hovered ? 1.06 : 1
+        label
+            .scaleEffect(scale)
+            .animation(.spring(response: 0.2, dampingFraction: 0.9), value: scale)
+            .onHover { hovered = $0 }
     }
 }

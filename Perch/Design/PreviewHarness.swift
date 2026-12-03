@@ -17,9 +17,9 @@ struct PreviewScenario {
     /// Nil: a Mac without the lamp bridge, so no lamp row.
     var lamp: LampReading?
     var lampPaletteOpen = false
-    /// A panel item under a still pointer, at this point in its own space.
+    /// A panel item under a still pointer, and the group it softens.
     var hover: String?
-    var hoverPoint = CGPoint(x: 150, y: 20)
+    var hoverGroup = "utility"
     var paletteHover: LampPreset?
 
     var targets: MessageTargets {
@@ -38,16 +38,16 @@ extension PreviewScenario {
 
     static let all: [PreviewScenario] = [accounts, mainPicked, mainSignedOut, secondStale, normal, unavailable]
 
-    /// `PERCH_UI_PREVIEW=hover`: the glass on a switch row, on the lamp row
-    /// tinted by an on lamp, on a colour, and on an account.
+    /// `PERCH_UI_PREVIEW=hover`: the tick on a switch row, on the lamp row in
+    /// an on lamp's colour, on a colour, and on an account.
     static let hovers: [PreviewScenario] = [
-        PreviewScenario(name: "hover no sleep", limits: normal.limits, lamp: .off, hover: "noSleep", hoverPoint: CGPoint(x: 230, y: 14)),
+        PreviewScenario(name: "hover no sleep", limits: normal.limits, lamp: .off, hover: "noSleep"),
         PreviewScenario(name: "hover lamp, amber on", limits: normal.limits,
-                        lamp: .on(LampSetting(preset: .amber, brightness: 80)), hover: "lamp", hoverPoint: CGPoint(x: 70, y: 22)),
+                        lamp: .on(LampSetting(preset: .amber, brightness: 80)), hover: "lamp"),
         PreviewScenario(name: "hover colour", limits: normal.limits, lamp: .on(LampSetting(preset: .sky, brightness: 70)),
                         lampPaletteOpen: true, paletteHover: .coral),
         PreviewScenario(name: "hover account", accounts: pair(), menuBarAccount: "acct2", lamp: .off,
-                        hover: "account.acct1", hoverPoint: CGPoint(x: 260, y: 30)),
+                        hover: "account.acct1", hoverGroup: "accounts"),
     ]
 
     private static func resets(in hours: Double) -> Date {
@@ -170,8 +170,8 @@ enum PreviewHarness {
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: false)
                         UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: scenario.noSleep), lamp: Lamp(frozen: scenario.lamp),
                                    targets: scenario.targets, lampPaletteOpen: scenario.lampPaletteOpen,
-                                   hover: HoverField(frozen: scenario.hover, at: scenario.hoverPoint),
-                                   lampPaletteHover: HoverField(frozen: scenario.paletteHover?.rawValue, at: CGPoint(x: 30, y: 8)))
+                                   hover: HoverField(frozen: scenario.hover, group: scenario.hoverGroup),
+                                   lampPaletteHover: HoverField(frozen: scenario.paletteHover?.rawValue, group: "palette"))
                             .fixedSize(horizontal: false, vertical: true)
                         Text(scenario.name.uppercased())
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))

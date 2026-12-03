@@ -35,15 +35,9 @@ extension Color {
     static let panelBase = adaptive("base", light: 0xECECEE, dark: 0x2A2C31)
     static let panelStroke = adaptiveAlpha("stroke", light: (0x000000, 0.10), dark: (0xFFFFFF, 0.14))
     static let panelDivider = adaptiveAlpha("divider", light: (0x000000, 0.08), dark: (0xFFFFFF, 0.09))
-    static let rowHover = adaptiveAlpha("rowHover", light: (0x000000, 0.045), dark: (0xFFFFFF, 0.06))
     static let rowPress = adaptiveAlpha("rowPress", light: (0x000000, 0.08), dark: (0xFFFFFF, 0.10))
-    /// The hover glass: a faint body, a sheen and a lit rim where the pointer
-    /// is, a quiet rim elsewhere. White light on both panels; on the light one
-    /// the body is a shade darker so the light has something to lift.
-    static let hoverGlass = adaptiveAlpha("hoverGlass", light: (0x000000, 0.04), dark: (0xFFFFFF, 0.05))
-    static let hoverSheen = adaptiveAlpha("hoverSheen", light: (0xFFFFFF, 0.42), dark: (0xFFFFFF, 0.08))
-    static let hoverRimLit = adaptiveAlpha("hoverRimLit", light: (0xFFFFFF, 0.95), dark: (0xFFFFFF, 0.30))
-    static let hoverRim = adaptiveAlpha("hoverRim", light: (0x000000, 0.06), dark: (0xFFFFFF, 0.06))
+    /// The hover tick at the left edge of the item under the pointer.
+    static let hoverTick = adaptiveAlpha("hoverTick", light: (0x000000, 0.72), dark: (0xFFFFFF, 0.85))
     static let meterTrack = adaptiveAlpha("meterTrack", light: (0x000000, 0.09), dark: (0xFFFFFF, 0.12))
     static let meterFill = adaptive("meterFill", light: 0x3A3D44, dark: 0xE6E7EA)
 

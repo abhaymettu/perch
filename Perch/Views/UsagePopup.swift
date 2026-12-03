@@ -14,7 +14,7 @@ struct UsagePopup: View {
     let targets: MessageTargets
     /// The preview harness opens the lamp's colours; the app starts them closed.
     var lampPaletteOpen = false
-    /// One glass for the whole panel; the harness passes a frozen one.
+    /// One hover for the whole panel; the harness passes a frozen one.
     @State var hover = HoverField()
     var lampPaletteHover: HoverField?
 
@@ -130,25 +130,7 @@ struct UsagePopup: View {
 
             Spacer(minLength: 0)
 
-            Menu {
-                Toggle("Start at Login", isOn: $launchAtLogin)
-                Button("Open Usage Page") {
-                    if let url = URL(string: "https://claude.ai/settings/usage") { NSWorkspace.shared.open(url) }
-                }
-                Divider()
-                Button("Quit Perch") { NSApplication.shared.terminate(nil) }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.inkMuted)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .frame(width: 26, height: 24)
-            .hoverItem("settings", radius: 7)
-            .help("Settings and Quit")
-            .accessibilityLabel("Settings")
+            SettingsMenu(launchAtLogin: $launchAtLogin)
         }
         .padding(.leading, 16)
         .padding(.trailing, 6)
@@ -171,6 +153,40 @@ struct UsagePopup: View {
         case ..<1440: "Updated \(minutes / 60)h ago"
         default:      "Updated \(minutes / 1440)d ago"
         }
+    }
+}
+
+/// The footer's settings: the icon brightens and grows a touch under the
+/// pointer. It takes no tick; the tick marks rows.
+private struct SettingsMenu: View {
+    @Binding var launchAtLogin: Bool
+    @Environment(\.hoverField) private var field
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let hovered = field?.hovered == "settings"
+        Menu {
+            Toggle("Start at Login", isOn: $launchAtLogin)
+            Button("Open Usage Page") {
+                if let url = URL(string: "https://claude.ai/settings/usage") { NSWorkspace.shared.open(url) }
+            }
+            Divider()
+            Button("Quit Perch") { NSApplication.shared.terminate(nil) }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 13))
+                .foregroundStyle(hovered ? Color.ink : Color.inkMuted)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .scaleEffect(hovered && !reduceMotion ? 1.06 : 1)
+        .animation(.spring(response: 0.2, dampingFraction: 0.9), value: hovered)
+        .frame(width: 26, height: 24)
+        .contentShape(Rectangle())
+        .hoverItem("settings", group: "footer", tick: nil)
+        .help("Settings and Quit")
+        .accessibilityLabel("Settings")
     }
 }
 

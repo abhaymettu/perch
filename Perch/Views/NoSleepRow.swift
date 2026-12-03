@@ -17,6 +17,7 @@ struct NoSleepRow: View {
                     .foregroundStyle(noSleep.displayed ? Color.ink : Color.inkMuted)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 20)
+                    .hoverLift()
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -33,7 +34,7 @@ struct NoSleepRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(PanelRowButtonStyle(id: "noSleep"))
+        .buttonStyle(PanelRowButtonStyle(id: "noSleep", group: "utility"))
         .help(noSleep.displayed
               ? "The Mac stays awake, lid closed too. Click to let it sleep."
               : "Keep the Mac awake, lid closed too.")

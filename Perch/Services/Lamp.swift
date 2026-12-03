@@ -185,6 +185,9 @@ final class Lamp {
         func state(_ json: String) -> LampReading { LampReading.parse(Data(json.utf8)) }
         let warm = #"{"serve":"up","state":{"present":true,"power_on":true,"rgb":[0,0,0],"ww":255,"cw":0,"mode":97}}"#
         assert(state(warm) == .on(.first), "full warm white")
+        // The hover tick takes the lamp's colour except where it would vanish:
+        // exactly the two whites, on the light panel.
+        assert(LampPreset.allCases.filter { LampRow.luminance($0.swatch) > 0.55 } == [.warm, .cool], "pale presets")
         assert(state(#"{"serve":"up","state":{"present":true,"power_on":true,"rgb":[0,0,0],"ww":127,"cw":0}}"#)
                == .on(LampSetting(preset: .warm, brightness: 50)), "half warm white")
         assert(state(#"{"serve":"up","state":{"present":true,"power_on":true,"rgb":[0,0,0],"ww":0,"cw":255}}"#)

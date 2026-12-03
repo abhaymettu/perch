@@ -15,6 +15,7 @@ struct SendToRow: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Color.ink)
                     .frame(width: 20)
+                    .hoverLift()
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -36,7 +37,7 @@ struct SendToRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(PanelRowButtonStyle(id: "sendTo"))
+        .buttonStyle(PanelRowButtonStyle(id: "sendTo", group: "utility"))
         .disabled(targets.targets.count < 2)
         .help(help)
         .accessibilityRepresentation {

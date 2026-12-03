@@ -14,7 +14,7 @@ struct AccountCards: View {
                 Button { monitor.chooseMenuBarAccount(account.id) } label: {
                     AccountSection(account: account, drivesMenuBar: drives, now: now)
                 }
-                .buttonStyle(PanelRowButtonStyle(id: "account.\(account.id)"))
+                .buttonStyle(PanelRowButtonStyle(id: "account.\(account.id)", group: "accounts", tick: .card))
                 .help(drives ? "Shown in the menu bar" : "Show in the menu bar")
                 .accessibilityAddTraits(drives ? .isSelected : [])
                 .accessibilityHint("Shows this account in the menu bar")
