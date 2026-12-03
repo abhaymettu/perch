@@ -192,6 +192,13 @@ final class Lamp {
         // The 2026-10-12 20:11 readback of hsv 30 100 40.
         assert(state(#"{"serve":"up","state":{"present":true,"power_on":true,"rgb":[102,51,0],"ww":0,"cw":0}}"#)
                == .on(LampSetting(preset: .amber, brightness: 40)), "hsv 30 100 40 reads as Amber 40%")
+        // The 2026-12-02 22:17 readbacks of Sky 70%, Amber 40% and Warm 30%.
+        assert(state(#"{"serve":"up","state":{"present":true,"power_on":true,"rgb":[54,137,178],"ww":0,"cw":0}}"#)
+               == .on(LampSetting(preset: .sky, brightness: 70)), "real Sky 70% readback")
+        assert(state(#"{"serve":"up","state":{"present":true,"power_on":true,"rgb":[102,60,0],"ww":0,"cw":0}}"#)
+               == .on(LampSetting(preset: .amber, brightness: 40)), "real Amber 40% readback")
+        assert(state(#"{"serve":"up","state":{"present":true,"power_on":true,"rgb":[0,0,0],"ww":76,"cw":0}}"#)
+               == .on(LampSetting(preset: .warm, brightness: 30)), "real Warm 30% readback")
         assert(state(#"{"serve":"up","state":{"present":true,"power_on":true,"rgb":[0,255,0],"ww":0,"cw":0}}"#) == .on(nil), "green has no preset")
         assert(state(#"{"serve":"up","state":{"present":true,"power_on":false,"rgb":[0,0,0],"ww":255,"cw":0}}"#) == .off, "off")
         assert(state(#"{"serve":"up","state":{"present":false},"age_ms":null}"#) == .noSignal, "lamp not advertising")
