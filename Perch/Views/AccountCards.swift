@@ -14,8 +14,9 @@ struct AccountCards: View {
                 Button { monitor.chooseMenuBarAccount(account.id) } label: {
                     AccountSection(account: account, drivesMenuBar: drives, now: now)
                 }
-                .buttonStyle(PanelRowButtonStyle(id: "account.\(account.id)", group: "accounts", tick: .card))
-                .help(drives ? "Shown in the menu bar" : "Show in the menu bar")
+                .buttonStyle(PanelRowButtonStyle(id: "account.\(account.id)", group: "accounts", lens: 10))
+                // The section that drives the menu bar already says so.
+                .glassTip("account.\(account.id)", drives ? nil : "Show in the menu bar")
                 .accessibilityAddTraits(drives ? .isSelected : [])
                 .accessibilityHint("Shows this account in the menu bar")
             }
@@ -179,7 +180,7 @@ struct WeekBlock: View {
                     .monospacedDigit()
                     .foregroundStyle(Color.inkMuted)
                     .lineLimit(1)
-                    .help(limit.resetsAt.map { Self.exact.string(from: $0) } ?? "")
+                    .glassTip("reset.\(limit.exactReset ?? "")", limit.exactReset)
             }
 
             UsageMeter(fraction: passed ? 0 : Double(limit.percent) / 100,
@@ -231,7 +232,7 @@ struct ModelLine: View {
                 .foregroundStyle(muted ? Color.inkMuted : Color.ink)
                 .frame(width: 34, alignment: .trailing)
         }
-        .help(limit.resetsAt.map { WeekBlock.exact.string(from: $0) } ?? "")
+        .glassTip("reset.\(limit.exactReset ?? "")", limit.exactReset)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(limit.title)
         .accessibilityValue(passed ? "reset" : "\(limit.percent) percent used")
@@ -262,4 +263,9 @@ extension UsageLimit {
     var meterColor: Color {
         severity == "normal" && percent < 100 ? Color.meterFill : Color.alert
     }
+}
+
+extension UsageLimit {
+    /// When the window resets, to the minute: a tooltip on the reset line.
+    var exactReset: String? { resetsAt.map { WeekBlock.exact.string(from: $0) } }
 }

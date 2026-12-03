@@ -35,9 +35,8 @@ struct NoSleepRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(PanelRowButtonStyle(id: "noSleep", group: "utility"))
-        .help(noSleep.displayed
-              ? "The Mac stays awake, lid closed too. Click to let it sleep."
-              : "Keep the Mac awake, lid closed too.")
+        // The line under the title says the state; the tip says what a click does.
+        .glassTip("noSleep", noSleep.displayed ? "Click to let the Mac sleep" : "Keeps the Mac awake, lid closed too")
         .accessibilityRepresentation {
             Toggle("No Sleep", isOn: Binding(
                 get: { noSleep.displayed },

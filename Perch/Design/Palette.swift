@@ -36,8 +36,17 @@ extension Color {
     static let panelStroke = adaptiveAlpha("stroke", light: (0x000000, 0.10), dark: (0xFFFFFF, 0.14))
     static let panelDivider = adaptiveAlpha("divider", light: (0x000000, 0.08), dark: (0xFFFFFF, 0.09))
     static let rowPress = adaptiveAlpha("rowPress", light: (0x000000, 0.08), dark: (0xFFFFFF, 0.10))
-    /// The hover tick at the left edge of the item under the pointer.
-    static let hoverTick = adaptiveAlpha("hoverTick", light: (0x000000, 0.72), dark: (0xFFFFFF, 0.85))
+    /// The hover lens: clear glass, all rim. A sheen of a few percent at the
+    /// top, a catchlight along the top edge, a reflection along the bottom,
+    /// a glint over the pointer. The light panel's lower rim is dark, so the
+    /// edge holds there too.
+    static let lensSheen = adaptiveAlpha("lensSheen", light: (0xFFFFFF, 0.04), dark: (0xFFFFFF, 0.035))
+    static let lensRimTop = adaptiveAlpha("lensRimTop", light: (0xFFFFFF, 1.0), dark: (0xFFFFFF, 0.5))
+    static let lensRimSide = adaptiveAlpha("lensRimSide", light: (0x000000, 0.06), dark: (0xFFFFFF, 0.09))
+    static let lensRimBottom = adaptiveAlpha("lensRimBottom", light: (0x000000, 0.16), dark: (0xFFFFFF, 0.22))
+    static let lensGlint = adaptiveAlpha("lensGlint", light: (0xFFFFFF, 1.0), dark: (0xFFFFFF, 0.9))
+    /// Under a tooltip's material, so its words hold over whatever row it covers.
+    static let tipBody = adaptiveAlpha("tipBody", light: (0xF7F7F9, 0.78), dark: (0x2A2C31, 0.62))
     static let meterTrack = adaptiveAlpha("meterTrack", light: (0x000000, 0.09), dark: (0xFFFFFF, 0.12))
     static let meterFill = adaptive("meterFill", light: 0x3A3D44, dark: 0xE6E7EA)
 

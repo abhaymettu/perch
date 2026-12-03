@@ -53,7 +53,7 @@ struct LampRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(PanelRowButtonStyle(id: "lamp", group: "utility", dims: false))
-            .environment(\.hoverTint, tickTint)
+            .environment(\.hoverTint, rimTint)
             .disabled(!lamp.canCommand)
             .overlay(alignment: .trailing) {
                 if reachable {
@@ -64,7 +64,7 @@ struct LampRow: View {
                         .padding(.bottom, 1)
                 }
             }
-            .help(help)
+            .glassTip("lamp", tip)
             .accessibilityRepresentation {
                 Toggle("Lamp", isOn: Binding(
                     get: { lamp.displayedOn },
@@ -94,10 +94,10 @@ struct LampRow: View {
         }
     }
 
-    /// While the lamp is on, the hover tick takes its colour. Decoration
-    /// only: the line under the title says the colour in words. The pale
-    /// whites would vanish on the light panel, so there the tick stays ink.
-    private var tickTint: Color? {
+    /// While the lamp is on, the lens rim takes its colour. Decoration only:
+    /// the line under the title says the colour in words. The pale whites
+    /// would vanish on the light panel, so there the rim stays plain glass.
+    private var rimTint: Color? {
         guard lamp.displayedOn, let preset = lamp.displayedSetting?.preset else { return nil }
         if scheme == .light && Self.luminance(preset.swatch) > 0.55 { return nil }
         return Color(hex: preset.swatch)
@@ -118,11 +118,14 @@ struct LampRow: View {
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.9)) { paletteOpen = open }
     }
 
-    private var help: String {
+    /// What the row cannot say itself: why it is unreachable, or what a
+    /// click turns on.
+    private var tip: String? {
         switch lamp.reading {
-        case .noSignal: "The bridge cannot hear the lamp. Is it plugged in?"
-        case .bridgeOffline: "The lamp bridge on this Mac is not answering."
-        default: lamp.displayedOn ? "Click to turn the lamp off." : "Turn the lamp on, warm white unless a colour was picked."
+        case .noSignal: "The bridge cannot hear the lamp"
+        case .bridgeOffline: "The lamp bridge is not answering"
+        case .off: "Turns on at \(Self.describe(lamp.remembered))"
+        default: nil
         }
     }
 
@@ -182,7 +185,7 @@ private struct ColourChip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(ChipLiftStyle())
-        .help("Brightness and colour")
+        .glassTip("lamp.chip", "Brightness and colour")
         .accessibilityLabel("Brightness and colour, \(preset?.longName ?? "other")")
         .accessibilityAddTraits(open ? .isSelected : [])
     }
@@ -316,7 +319,7 @@ private struct Swatch: View {
 }
 
 /// A lone chip: it grows a touch under the pointer and gives under a press.
-/// No fill changes; the panel's tick stays with the row.
+/// No fill changes; the panel's lens stays with the row.
 private struct ChipLiftStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         ChipLiftBody(label: configuration.label, isPressed: configuration.isPressed)

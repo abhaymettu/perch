@@ -157,7 +157,7 @@ struct UsagePopup: View {
 }
 
 /// The footer's settings: the icon brightens and grows a touch under the
-/// pointer. It takes no tick; the tick marks rows.
+/// pointer. It takes no lens; the lens marks rows.
 private struct SettingsMenu: View {
     @Binding var launchAtLogin: Bool
     @Environment(\.hoverField) private var field
@@ -184,8 +184,8 @@ private struct SettingsMenu: View {
         .animation(.spring(response: 0.2, dampingFraction: 0.9), value: hovered)
         .frame(width: 26, height: 24)
         .contentShape(Rectangle())
-        .hoverItem("settings", group: "footer", tick: nil)
-        .help("Settings and Quit")
+        .hoverItem("settings", group: "footer", lens: nil)
+        .glassTip("settings", "Settings and Quit")
         .accessibilityLabel("Settings")
     }
 }
