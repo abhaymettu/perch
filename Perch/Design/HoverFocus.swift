@@ -426,18 +426,19 @@ private struct GlassTipLayer: View {
 
     var body: some View {
         let text = field.tip.flatMap { tips[$0] }
+        // One bubble. Opening and closing animate; moving from one item's tip
+        // to the next swaps in place, as the system's do, so no copies linger.
         ZStack(alignment: .topLeading) {
             if let text {
                 GlassTipBubble(text: text, maxWidth: max(size.width - 24, 80))
                     .onGeometryChange(for: CGSize.self, of: \.size) { tipSize = $0 }
                     .position(position)
-                    .id(field.tip)
                     .transition(reduceMotion ? .opacity
                                 : .opacity.combined(with: .offset(y: -3)).combined(with: .scale(scale: 0.97, anchor: .top)))
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.26, dampingFraction: 0.86), value: field.tip)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.26, dampingFraction: 0.86), value: text != nil)
         .allowsHitTesting(false)
     }
 
