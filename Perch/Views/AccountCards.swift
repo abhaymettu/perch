@@ -28,8 +28,7 @@ struct AccountCards: View {
                     Button { monitor.chooseMenuBarAccount(account.id) } label: {
                         AccountCard(account: account, drivesMenuBar: drives, now: now)
                     }
-                    .buttonStyle(PanelRowButtonStyle())
-                    .help(drives ? "Shown in the menu bar" : "Show in the menu bar")
+                    .buttonStyle(PanelRowButtonStyle(id: "account.\(account.id)", group: "accounts", lens: 10))
                     .accessibilityAddTraits(drives ? .isSelected : [])
                     .accessibilityHint("Shows this subscription in the menu bar")
                 }
@@ -45,13 +44,13 @@ struct AccountCards: View {
                                         collapse: { expanded = nil })
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 8)
-                                .background(Color.rowHover, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .background(Color.rowPress, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         } else {
                             Button { expanded = account.id } label: {
                                 CompactRow(account: account, drivesMenuBar: drives, now: now)
                             }
-                            .buttonStyle(PanelRowButtonStyle(compact: true))
-                            .help("Show details")
+                            .buttonStyle(PanelRowButtonStyle(id: "account.\(account.id)", group: "accounts", lens: 10,
+                                                             compact: true))
                             .accessibilityHint("Expands this subscription")
                         }
                     }
@@ -450,7 +449,6 @@ struct WeekBlock: View {
                     .monospacedDigit()
                     .foregroundStyle(Color.inkMuted)
                     .lineLimit(1)
-                    .help(limit.resetsAt.map { Self.exact.string(from: $0) } ?? "")
             }
 
             UsageMeter(fraction: passed ? 0 : Double(limit.percent) / 100,
@@ -459,6 +457,7 @@ struct WeekBlock: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: limit.percent)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Week")
+        .accessibilityHint(limit.exactReset ?? "")
         .accessibilityValue(passed ? "reset" : "\(limit.percent) percent used, \(resetText(passed: false))")
     }
 
@@ -527,7 +526,7 @@ private struct SessionLine: View {
         let passed = limit.hasReset(at: now)
         MeterLine(title: limit.title, percent: limit.percent, note: passed ? "" : limit.countdown(from: now),
                   passed: passed, muted: muted)
-            .help(limit.resetsAt.map { WeekBlock.exact.string(from: $0) } ?? "")
+            .accessibilityHint(limit.exactReset ?? "")
     }
 }
 
@@ -540,7 +539,7 @@ struct ModelLine: View {
     var body: some View {
         let passed = limit.hasReset(at: now)
         MeterLine(title: limit.title, percent: limit.percent, note: "", passed: passed, muted: muted)
-            .help(limit.resetsAt.map { WeekBlock.exact.string(from: $0) } ?? "")
+            .accessibilityHint(limit.exactReset ?? "")
     }
 }
 
@@ -580,4 +579,9 @@ struct UsageMeter: View {
         .frame(height: height)
         .accessibilityHidden(true)
     }
+}
+
+extension UsageLimit {
+    /// When the window resets, to the minute, for VoiceOver.
+    var exactReset: String? { resetsAt.map { WeekBlock.exact.string(from: $0) } }
 }

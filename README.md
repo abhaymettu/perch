@@ -234,9 +234,11 @@ every behaviour from the same code the menu bar runs.
 |---|---|---|
 | Usage, every subscription | `~/.local/state/perch-usage/state.json` | Nowhere |
 | No Sleep | Read from the power manager (`SleepDisabled` on `IOPMrootDomain`), changed with `/usr/bin/pmset` | Nowhere |
+| Lamp | A local lamp bridge's token at `~/.config/mac499-bridge/token`, read per request; no file, no row | `http://127.0.0.1:8499` on this Mac only, every 2 s while the panel is open, and once per switch or colour |
 | Send to | Your `targets.json`; a message is handed to the chosen target's command on stdin | Wherever that command sends it. Perch opens no connection for it |
 
-Perch makes no network call and reads no credential.
+Perch makes no network call off this Mac and reads no account credential. The lamp's calls stay
+on loopback, and Perch refuses a lamp bridge address that is not.
 
 ## What it costs
 

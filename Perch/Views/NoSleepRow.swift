@@ -17,6 +17,7 @@ struct NoSleepRow: View {
                     .foregroundStyle(noSleep.displayed ? Color.ink : Color.inkMuted)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 20)
+                    .hoverLift()
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -33,10 +34,8 @@ struct NoSleepRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(PanelRowButtonStyle())
-        .help(noSleep.displayed
-              ? "The Mac stays awake, lid closed too. Click to let it sleep."
-              : "Keep the Mac awake, lid closed too.")
+        .buttonStyle(PanelRowButtonStyle(id: "noSleep", group: "utility"))
+        .accessibilityHint("Keeps the Mac awake, lid closed too")
         .accessibilityRepresentation {
             Toggle("No Sleep", isOn: Binding(
                 get: { noSleep.displayed },
@@ -64,7 +63,10 @@ struct NoSleepRow: View {
 /// in a panel that never activates the app, so on and off looked alike. Here
 /// on is a solid ink track with the knob to the right, off a faint track with
 /// the knob to the left: the position carries it, the lightness backs it up.
-private struct PerchSwitch: View {
+/// The lamp row uses it too.
+struct PerchSwitch: View {
+    static let width: CGFloat = 26
+
     let isOn: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -79,7 +81,7 @@ private struct PerchSwitch: View {
                 .frame(width: 11, height: 11)
                 .padding(2)
         }
-        .frame(width: 26, height: 15)
+        .frame(width: Self.width, height: 15)
         // Critically damped, no bounce: it is a state, not a throw.
         .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 1), value: isOn)
         .accessibilityHidden(true)

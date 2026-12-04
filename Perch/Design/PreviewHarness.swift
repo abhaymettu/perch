@@ -14,6 +14,15 @@ struct PreviewScenario {
     var noSleep = false
     var sendTo: [String] = []
     var sentTo: SendResult?
+    /// Nil: a Mac without the lamp bridge, so no lamp row.
+    var lamp: LampReading?
+    var lampPaletteOpen = false
+    /// A panel item under a still pointer, the group it softens, and where
+    /// the pointer rests in the panel.
+    var hover: String?
+    var hoverGroup = "utility"
+    var hoverPoint: CGPoint?
+    var paletteHover: LampPreset?
 
     var targets: MessageTargets {
         let names = ProcessInfo.processInfo.environment["PERCH_TARGET_NAMES"]?.split(separator: ",").map(String.init) ?? sendTo
@@ -31,14 +40,32 @@ extension PreviewScenario {
 
     /// N = 1, 3, 4 (and one row expanded), a spent pool, 7, and the poller's
     /// fallback: the feed's golden fixtures as the poller maps them, made current.
-    static let all: [PreviewScenario] = [fixture("N1"), fixture("N3"), fixture("N4", sendTo: ["Phone", "Agent"]),
-                                         n4Expanded, spentPool, fixture("N7", noSleep: true), offline]
+    static let all: [PreviewScenario] = [fixture("N1", lamp: .on(LampSetting(preset: .sky, brightness: 70)), lampPaletteOpen: true),
+                                         fixture("N3", lamp: .off), fixture("N4", sendTo: ["Phone", "Agent"], lamp: .on(.first)),
+                                         n4Expanded, spentPool, fixture("N7", noSleep: true, lamp: .noSignal), offline]
 
-    static func fixture(_ name: String, noSleep: Bool = false, sendTo: [String] = []) -> PreviewScenario {
+    static func fixture(_ name: String, noSleep: Bool = false, sendTo: [String] = [], lamp: LampReading? = nil,
+                        lampPaletteOpen: Bool = false) -> PreviewScenario {
         let feed = LimitsMonitor.fixture(name)
         return PreviewScenario(name: "N = \(feed.accounts.count)", accounts: feed.accounts, account: feed.account,
-                               noSleep: noSleep, sendTo: sendTo)
+                               noSleep: noSleep, sendTo: sendTo, lamp: lamp, lampPaletteOpen: lampPaletteOpen)
     }
+
+    /// `PERCH_UI_PREVIEW=hover`: the lens on a switch row, on the lamp row
+    /// rimmed in an on lamp's colour, on a colour, and on a subscription.
+    static let hovers: [PreviewScenario] = {
+        let one = LimitsMonitor.fixture("N1").accounts, three = LimitsMonitor.fixture("N3")
+        return [
+            PreviewScenario(name: "hover no sleep", accounts: one, lamp: .off, hover: "noSleep",
+                            hoverPoint: CGPoint(x: 210, y: 150)),
+            PreviewScenario(name: "hover lamp, amber on", accounts: one,
+                            lamp: .on(LampSetting(preset: .amber, brightness: 80)), hover: "lamp", hoverPoint: CGPoint(x: 90, y: 200)),
+            PreviewScenario(name: "hover colour", accounts: one, lamp: .on(LampSetting(preset: .sky, brightness: 70)),
+                            lampPaletteOpen: true, paletteHover: .coral),
+            PreviewScenario(name: "hover account", accounts: three.accounts, account: three.account, lamp: .off,
+                            hover: "account.\(three.accounts[0].id)", hoverGroup: "accounts", hoverPoint: CGPoint(x: 240, y: 140)),
+        ]
+    }()
 
     /// A two-pool subscription opened in place, with the menu bar on it.
     static var n4Expanded: PreviewScenario {
@@ -60,7 +87,8 @@ extension PreviewScenario {
     /// The main reading went stale: the poller fell back to this Mac.
     static var offline: PreviewScenario {
         let feed = LimitsMonitor.fixture("stale")
-        return PreviewScenario(name: "fallback", accounts: feed.accounts, account: feed.account, source: "mac-fallback")
+        return PreviewScenario(name: "fallback", accounts: feed.accounts, account: feed.account, source: "mac-fallback",
+                               lamp: .bridgeOffline)
     }
 
     /// The README hero: today's four subscriptions; `hot` puts the menu bar on the fullest one.
@@ -126,9 +154,9 @@ enum PreviewHarness {
     @MainActor static func present() {
         if ProcessInfo.processInfo.environment["PERCH_UI_PREVIEW"] == "hero" { return presentHero() }
         let gap: CGFloat = 26
-        let scenarios = PreviewScenario.all
+        let scenarios = ProcessInfo.processInfo.environment["PERCH_UI_PREVIEW"] == "hover" ? PreviewScenario.hovers : PreviewScenario.all
         let width = (UsagePopup.panelWidth + gap) * CGFloat(scenarios.count) + gap
-        let height: CGFloat = 690
+        let height: CGFloat = 720
 
         let content = HStack(alignment: .top, spacing: gap) {
                 ForEach(scenarios, id: \.name) { scenario in
@@ -136,8 +164,12 @@ enum PreviewHarness {
                     VStack(spacing: 7) {
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: true)
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: false)
-                        UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: scenario.noSleep), targets: scenario.targets,
-                                   expanded: scenario.expanded)
+                        UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: scenario.noSleep), lamp: Lamp(frozen: scenario.lamp),
+                                   targets: scenario.targets, expanded: scenario.expanded,
+                                   lampPaletteOpen: scenario.lampPaletteOpen,
+                                   hover: HoverField(frozen: scenario.hover, group: scenario.hoverGroup,
+                                                     point: scenario.hoverPoint),
+                                   lampPaletteHover: HoverField(frozen: scenario.paletteHover?.rawValue, group: "palette"))
                             .fixedSize(horizontal: false, vertical: true)
                         Text(scenario.name.uppercased())
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))
@@ -221,7 +253,8 @@ enum PreviewHarness {
                 .frame(height: 30)
                 .background(Color.primary.opacity(0.06))
 
-                UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: true), targets: PreviewScenario.heroTargets)
+                UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: true), lamp: Lamp(frozen: nil),
+                           targets: PreviewScenario.heroTargets)
                     .frame(width: UsagePopup.panelWidth)
                     .fixedSize(horizontal: false, vertical: true)
                     .shadow(color: .black.opacity(dark ? 0.45 : 0.18), radius: 22, y: 12)

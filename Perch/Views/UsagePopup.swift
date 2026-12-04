@@ -1,17 +1,24 @@
 import SwiftUI
 
 /// The whole panel: every subscription in rank order, the No Sleep switch, the
-/// Send to switch when message targets are set up, then a footer with
-/// freshness and the app's few settings. Nothing else is scanned or shown.
+/// lamp switch when this Mac has the lamp bridge, the Send to switch when
+/// message targets are set up, then a footer with freshness and the app's few
+/// settings. Nothing else is scanned or shown.
 struct UsagePopup: View {
     static let panelWidth: CGFloat = 316
     static let minHeight: CGFloat = 96
 
     let monitor: LimitsMonitor
     let noSleep: NoSleep
+    let lamp: Lamp
     let targets: MessageTargets
     /// The preview harness opens one compact row expanded.
     var expanded: String?
+    /// The preview harness opens the lamp's colours; the app starts them closed.
+    var lampPaletteOpen = false
+    /// One hover for the whole panel; the harness passes a frozen one.
+    @State var hover = HoverField()
+    var lampPaletteHover: HoverField?
 
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var height: CGFloat = minHeight
@@ -37,6 +44,14 @@ struct UsagePopup: View {
                         .padding(.vertical, 2)
                 }
 
+                // Only on a Mac with the lamp bridge set up: no token, no row.
+                if lamp.isAvailable {
+                    PerchHairline()
+                    LampRow(lamp: lamp, paletteOpen: lampPaletteOpen, paletteHover: lampPaletteHover ?? HoverField())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                }
+
                 // Only for someone who set targets up: no file, no row.
                 if !targets.targets.isEmpty || targets.problem.map({ !$0.hasPrefix("No targets") }) == true {
                     PerchHairline()
@@ -48,6 +63,7 @@ struct UsagePopup: View {
                 PerchHairline()
                 footer(now: context.date)
             }
+            .hoverSurface(hover)
         }
         .frame(width: Self.panelWidth)
         .background {
@@ -75,6 +91,7 @@ struct UsagePopup: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .perchPanelWillOpen)) { _ in
             launchAtLogin = LoginItem.isEnabled
+            hover.reset()
             noSleep.refresh()
             targets.reload()
         }
@@ -105,26 +122,10 @@ struct UsagePopup: View {
 
             Spacer(minLength: 0)
 
-            Menu {
-                Toggle("Start at Login", isOn: $launchAtLogin)
-                Button("Open Usage Page") {
-                    if let url = URL(string: "https://claude.ai/settings/usage") { NSWorkspace.shared.open(url) }
-                }
-                Divider()
-                Button("Quit Perch") { NSApplication.shared.terminate(nil) }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.inkMuted)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Settings and Quit")
-            .accessibilityLabel("Settings")
+            SettingsMenu(launchAtLogin: $launchAtLogin)
         }
         .padding(.leading, 16)
-        .padding(.trailing, 12)
+        .padding(.trailing, 6)
         .frame(height: 34)
     }
 
@@ -141,6 +142,39 @@ struct UsagePopup: View {
         default:      "Updated \(minutes / 1440)d ago"
         }
         return monitor.source == "mac-fallback" ? age + " · from this Mac" : age
+    }
+}
+
+/// The footer's settings: the icon brightens and grows a touch under the
+/// pointer. It takes no lens; the lens marks rows.
+private struct SettingsMenu: View {
+    @Binding var launchAtLogin: Bool
+    @Environment(\.hoverField) private var field
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let hovered = field?.hovered == "settings"
+        Menu {
+            Toggle("Start at Login", isOn: $launchAtLogin)
+            Button("Open Usage Page") {
+                if let url = URL(string: "https://claude.ai/settings/usage") { NSWorkspace.shared.open(url) }
+            }
+            Divider()
+            Button("Quit Perch") { NSApplication.shared.terminate(nil) }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 13))
+                .foregroundStyle(hovered ? Color.ink : Color.inkMuted)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .scaleEffect(hovered && !reduceMotion ? 1.06 : 1)
+        .animation(.spring(response: 0.2, dampingFraction: 0.9), value: hovered)
+        .frame(width: 26, height: 24)
+        .contentShape(Rectangle())
+        .hoverItem("settings", group: "footer", lens: nil)
+        .accessibilityLabel("Settings and Quit")
     }
 }
 

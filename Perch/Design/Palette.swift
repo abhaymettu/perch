@@ -35,8 +35,16 @@ extension Color {
     static let panelBase = adaptive("base", light: 0xECECEE, dark: 0x2A2C31)
     static let panelStroke = adaptiveAlpha("stroke", light: (0x000000, 0.10), dark: (0xFFFFFF, 0.14))
     static let panelDivider = adaptiveAlpha("divider", light: (0x000000, 0.08), dark: (0xFFFFFF, 0.09))
-    static let rowHover = adaptiveAlpha("rowHover", light: (0x000000, 0.045), dark: (0xFFFFFF, 0.06))
     static let rowPress = adaptiveAlpha("rowPress", light: (0x000000, 0.08), dark: (0xFFFFFF, 0.10))
+    /// The hover lens: clear glass, all rim. A sheen of a few percent at the
+    /// top, a catchlight along the top edge, a reflection along the bottom,
+    /// a glint over the pointer. The light panel's lower rim is dark, so the
+    /// edge holds there too.
+    static let lensSheen = adaptiveAlpha("lensSheen", light: (0xFFFFFF, 0.04), dark: (0xFFFFFF, 0.035))
+    static let lensRimTop = adaptiveAlpha("lensRimTop", light: (0xFFFFFF, 1.0), dark: (0xFFFFFF, 0.5))
+    static let lensRimSide = adaptiveAlpha("lensRimSide", light: (0x000000, 0.06), dark: (0xFFFFFF, 0.09))
+    static let lensRimBottom = adaptiveAlpha("lensRimBottom", light: (0x000000, 0.16), dark: (0xFFFFFF, 0.22))
+    static let lensGlint = adaptiveAlpha("lensGlint", light: (0xFFFFFF, 1.0), dark: (0xFFFFFF, 0.9))
     static let meterTrack = adaptiveAlpha("meterTrack", light: (0x000000, 0.09), dark: (0xFFFFFF, 0.12))
     static let meterFill = adaptive("meterFill", light: 0x3A3D44, dark: 0xE6E7EA)
 
@@ -84,39 +92,6 @@ struct PerchHairline: View {
             .fill(Color.panelDivider)
             .frame(height: 1)
             .accessibilityHidden(true)
-    }
-}
-
-/// A full-width row that reads as one target: a soft fill on hover, a firmer
-/// one while pressed, both instant on the way in and quick on the way out.
-struct PanelRowButtonStyle: ButtonStyle {
-    /// 6 pt above and below, for the 34 pt subscription rows.
-    var compact = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        PanelRowBody(label: configuration.label, isPressed: configuration.isPressed, compact: compact)
-    }
-}
-
-private struct PanelRowBody<Label: View>: View {
-    let label: Label
-    let isPressed: Bool
-    var compact = false
-    @State private var hovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        label
-            .padding(.horizontal, 10)
-            .padding(.top, compact ? 6 : 10)
-            .padding(.bottom, compact ? 6 : 11)
-            .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isPressed ? Color.rowPress : (hovered ? Color.rowHover : .clear))
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .onHover { hovered = $0 }
-            .animation(reduceMotion || isPressed || hovered ? nil : .easeOut(duration: 0.15), value: hovered)
     }
 }
 

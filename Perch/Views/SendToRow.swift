@@ -15,6 +15,7 @@ struct SendToRow: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Color.ink)
                     .frame(width: 20)
+                    .hoverLift()
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -36,9 +37,9 @@ struct SendToRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(PanelRowButtonStyle())
+        .buttonStyle(PanelRowButtonStyle(id: "sendTo", group: "utility"))
         .disabled(targets.targets.count < 2)
-        .help(help)
+        .accessibilityHint(help ?? "")
         .accessibilityRepresentation {
             Picker("Send to", selection: Binding(
                 get: { targets.selected ?? "" },
@@ -56,11 +57,10 @@ struct SendToRow: View {
         targets.select(names[(at + 1) % names.count])
     }
 
-    private var help: String {
-        guard let selected = targets.selected else { return "Message targets come from targets.json" }
-        return targets.targets.count > 1
-            ? "Messages go to \(selected). Click to send to the next target."
-            : "Messages go to \(selected)."
+    /// For VoiceOver: only what the line under the title does not already say.
+    private var help: String? {
+        guard targets.selected != nil else { return "Targets come from targets.json" }
+        return targets.targets.count > 1 ? "Click for the next target" : nil
     }
 
     /// The last send, for a while after it happened; otherwise where the next
