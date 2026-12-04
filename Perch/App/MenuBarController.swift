@@ -165,6 +165,9 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         }
 
         MainActor.assumeIsolated { startTitleUpdates() }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["PERCH_PROBE"] != nil { MainActor.assumeIsolated { runSwitchProbe() } }
+        #endif
     }
 
     /// The bar says how a send went, in words with a mark beside them (a tick,
@@ -387,3 +390,68 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         }
     }
 }
+
+#if DEBUG
+/// `PERCH_PROBE=switch` with `PERCH_FIXTURE=N4`: the real app, its status item hidden and its panel
+/// off screen, presses every subscription row through accessibility the way a click would, and checks
+/// the menu bar title follows. Prints one line per press and exits 0 only when every press switched.
+extension MenuBarController {
+    @MainActor
+    func runSwitchProbe() {
+        statusItem.isVisible = false
+        UserDefaults.standard.removeObject(forKey: "menuBarAccount")
+        NotificationCenter.default.post(name: .perchPanelWillOpen, object: nil)
+        syncPanelHeight(animated: false)
+        panel.setFrameTopLeftPoint(NSPoint(x: -4000, y: 2000))
+        panel.orderFrontRegardless()
+        let rows = usage.accounts.filter { !$0.isSignedOut }
+        var failures = 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+            let all = Self.probeElements(panel.contentView)
+            print("PROBE tree \(all.count): " + all.map { "\(type(of: $0))[\($0.accessibilityRole()?.rawValue ?? "-")|\($0.accessibilityLabel() ?? "")]" }.prefix(40).joined(separator: " "))
+        }
+        func press(_ i: Int) {
+            guard i < rows.count else {
+                print("PROBE \(failures == 0 ? "PASS" : "FAIL") \(rows.count - failures)/\(rows.count) presses switched")
+                fflush(stdout)
+                exit(failures == 0 ? 0 : 1)
+            }
+            let row = rows[i]
+            let before = usage.menuBarAccountID
+            let region = HoverField.probeRegions["account.\(row.id)"]
+            let target: Bool = region != nil
+            var pressed = false
+            if let rect = region?.rect, let window = panel, let content = window.contentView {
+                // Surface space is the panel content, top-left origin; events want bottom-left.
+                let point = NSPoint(x: rect.midX, y: content.bounds.height - rect.midY)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                        window.sendEvent(event)
+                    }
+                }
+                pressed = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
+                let now = usage.menuBarAccountID
+                let ok = now == row.id && (shownTitle ?? "") == usage.menuBarTitle
+                if !ok && !(before == row.id && now == row.id) { failures += 1 }
+                print("PROBE press \(row.id) found=\(target) pressed=\(pressed) menuBar \(before ?? "nil") -> \(now ?? "nil") title=\(shownTitle ?? "nil") \(ok ? "ok" : "NOT SWITCHED")")
+                fflush(stdout)
+                press(i + 1)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { press(0) }
+    }
+
+    private static func probeElements(_ root: Any?) -> [NSAccessibilityProtocol] {
+        guard let root = root as? NSObject else { return [] }
+        var out: [NSAccessibilityProtocol] = []
+        if let element = root as? NSAccessibilityProtocol, root !== NSApp { out.append(element) }
+        var children = (root as? NSAccessibilityProtocol)?.accessibilityChildren() ?? []
+        if let view = root as? NSView { children += view.subviews.filter { sub in !children.contains { ($0 as AnyObject) === sub } } }
+        for child in children { out += probeElements(child) }
+        return out
+    }
+}
+#endif

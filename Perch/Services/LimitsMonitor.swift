@@ -224,8 +224,19 @@ final class LimitsMonitor {
     @ObservationIgnored private var accountsStamp: Date?
 
     init() {
+        #if DEBUG
+        // The switch probe runs the real app on a golden fixture, never the live feed.
+        if let name = ProcessInfo.processInfo.environment["PERCH_FIXTURE"] {
+            let feed = Self.fixture(name)
+            (accounts, account, source) = (feed.accounts, feed.account, feed.source)
+            fixed = true
+            return
+        }
+        #endif
         reloadAccountsIfChanged()
     }
+
+    @ObservationIgnored private var fixed = false
 
     #if DEBUG
     /// Seeded and inert, for the preview harness and the launch check.
@@ -307,6 +318,7 @@ final class LimitsMonitor {
     /// A file that will not parse is skipped without recording its stamp, so it
     /// is read again next second rather than blanking the cards.
     func reloadAccountsIfChanged() {
+        guard !fixed else { return }
         let stamp = (try? FileManager.default.attributesOfItem(atPath: Self.accountsPath))?[.modificationDate] as? Date
         guard stamp != accountsStamp else { return }
         let read = Self.readAccounts()

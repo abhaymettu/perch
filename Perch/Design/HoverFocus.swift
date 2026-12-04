@@ -69,6 +69,9 @@ final class HoverField {
     /// The items' frames changed: the row under a still pointer may have too.
     func layout(_ regions: [String: HoverRegion]) {
         self.regions = regions
+        #if DEBUG
+        if !frozen { Self.probeRegions = regions }
+        #endif
         guard !frozen, let point else { return }
         set(Self.hit(point, in: regions, holding: hovered))
     }
@@ -107,6 +110,9 @@ final class HoverField {
     }
 
     #if DEBUG
+    /// The live surfaces item frames, for the switch probes clicks.
+    @ObservationIgnored nonisolated(unsafe) static var probeRegions: [String: HoverRegion] = [:]
+
     static func selfCheck() {
         let regions = [
             "a": HoverRegion(rect: CGRect(x: 0, y: 0, width: 100, height: 40), group: "g", enabled: true),
