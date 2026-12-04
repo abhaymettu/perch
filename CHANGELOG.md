@@ -12,6 +12,10 @@
 - Pools, pace and policy in the card: a `DRAIN`, `SPARE` or `HOLD` chip, the pool a meter
   measures named on a row with several, and `active` for a subscription with no usage window.
 - A menu bar choice missing from the file follows the first row instead of "Account not found".
+- Lamp: a switch and labelled colours for a desk lamp's local bridge, with remembered colour and
+  brightness. Its calls stay on loopback, and the row is hidden on a Mac without the bridge.
+- Panel hover is one clear glass lens that glides between rows, in place of the old fills and
+  tooltips.
 
 ## 2.3 (2026-11-23)
 
