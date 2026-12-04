@@ -248,14 +248,16 @@ struct PanelRowButtonStyle: ButtonStyle {
     var lens: CGFloat = 9
     /// Off when the row's section dims as a whole, chip and palette included.
     var dims = true
+    /// 6 pt above and below, for the 34 pt subscription rows.
+    var compact = false
 
     func makeBody(configuration: Configuration) -> some View {
         PressBody(id: id, group: group, lens: lens, dims: dims, hoverScale: 1.008, pressScale: 0.985,
                   isPressed: configuration.isPressed,
                   label: configuration.label
                     .padding(.horizontal, 10)
-                    .padding(.top, 10)
-                    .padding(.bottom, 11))
+                    .padding(.top, compact ? 6 : 10)
+                    .padding(.bottom, compact ? 6 : 11))
     }
 }
 

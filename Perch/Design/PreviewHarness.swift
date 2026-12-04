@@ -6,11 +6,11 @@ import SwiftUI
 /// popup, so a design round is one screenshot. No poll, no network.
 struct PreviewScenario {
     let name: String
-    var limits: [UsageLimit] = []
-    var error: String?
-    var stale = false
     var accounts: [AccountUsage] = []
+    var account: String?
     var menuBarAccount: String?
+    var source = "remote"
+    var expanded: String?
     var noSleep = false
     var sendTo: [String] = []
     var sentTo: SendResult?
@@ -38,76 +38,69 @@ struct PreviewScenario {
 
 extension PreviewScenario {
 
-    static let all: [PreviewScenario] = [accounts, mainPicked, mainSignedOut, secondStale, normal, unavailable]
+    /// N = 1, 3, 4 (and one row expanded), a spent pool, 7, and the poller's
+    /// fallback: the feed's golden fixtures as the poller maps them, made current.
+    static let all: [PreviewScenario] = [fixture("N1", lamp: .on(LampSetting(preset: .sky, brightness: 70)), lampPaletteOpen: true),
+                                         fixture("N3", lamp: .off), fixture("N4", sendTo: ["Phone", "Agent"], lamp: .on(.first)),
+                                         n4Expanded, spentPool, fixture("N7", noSleep: true, lamp: .noSignal), offline]
 
-    /// `PERCH_UI_PREVIEW=hover`: the lens on a switch row, on the lamp row
-    /// rimmed in an on lamp's colour, on a colour, and on an account.
-    static let hovers: [PreviewScenario] = [
-        PreviewScenario(name: "hover no sleep", limits: normal.limits, lamp: .off, hover: "noSleep",
-                        hoverPoint: CGPoint(x: 210, y: 150)),
-        PreviewScenario(name: "hover lamp, amber on", limits: normal.limits,
-                        lamp: .on(LampSetting(preset: .amber, brightness: 80)), hover: "lamp", hoverPoint: CGPoint(x: 90, y: 200)),
-        PreviewScenario(name: "hover colour", limits: normal.limits, lamp: .on(LampSetting(preset: .sky, brightness: 70)),
-                        lampPaletteOpen: true, paletteHover: .coral),
-        PreviewScenario(name: "hover account", accounts: pair(), menuBarAccount: "acct2", lamp: .off,
-                        hover: "account.acct1", hoverGroup: "accounts", hoverPoint: CGPoint(x: 240, y: 140)),
-    ]
-
-    private static func resets(in hours: Double) -> Date {
-        Date().addingTimeInterval(hours * 3600)
+    static func fixture(_ name: String, noSleep: Bool = false, sendTo: [String] = [], lamp: LampReading? = nil,
+                        lampPaletteOpen: Bool = false) -> PreviewScenario {
+        let feed = LimitsMonitor.fixture(name)
+        return PreviewScenario(name: "N = \(feed.accounts.count)", accounts: feed.accounts, account: feed.account,
+                               noSleep: noSleep, sendTo: sendTo, lamp: lamp, lampPaletteOpen: lampPaletteOpen)
     }
 
-    static let normal = PreviewScenario(name: "single account", limits: [
-        UsageLimit(kind: "weekly_all", percent: 37, severity: "normal", resetsAt: resets(in: 70), modelName: nil),
-        UsageLimit(kind: "weekly_scoped", percent: 6, severity: "normal", resetsAt: resets(in: 70), modelName: "Fable"),
-    ], lamp: .on(LampSetting(preset: .sky, brightness: 70)), lampPaletteOpen: true)
+    /// `PERCH_UI_PREVIEW=hover`: the lens on a switch row, on the lamp row
+    /// rimmed in an on lamp's colour, on a colour, and on a subscription.
+    static let hovers: [PreviewScenario] = {
+        let one = LimitsMonitor.fixture("N1").accounts, three = LimitsMonitor.fixture("N3")
+        return [
+            PreviewScenario(name: "hover no sleep", accounts: one, lamp: .off, hover: "noSleep",
+                            hoverPoint: CGPoint(x: 210, y: 150)),
+            PreviewScenario(name: "hover lamp, amber on", accounts: one,
+                            lamp: .on(LampSetting(preset: .amber, brightness: 80)), hover: "lamp", hoverPoint: CGPoint(x: 90, y: 200)),
+            PreviewScenario(name: "hover colour", accounts: one, lamp: .on(LampSetting(preset: .sky, brightness: 70)),
+                            lampPaletteOpen: true, paletteHover: .coral),
+            PreviewScenario(name: "hover account", accounts: three.accounts, account: three.account, lamp: .off,
+                            hover: "account.\(three.accounts[0].id)", hoverGroup: "accounts", hoverPoint: CGPoint(x: 240, y: 140)),
+        ]
+    }()
 
-    /// The 2026-11-02 shape: both accounts on Ultra, no session window, the
-    /// Main account's week spent until Thursday, the Second account the default.
-    private static func pair(second: AccountUsage = second, main: AccountUsage = main) -> [AccountUsage] { [second, main] }
+    /// A two-pool subscription opened in place, with the menu bar on it.
+    static var n4Expanded: PreviewScenario {
+        var scenario = fixture("N4")
+        let open = scenario.accounts.first { $0.pools.count > 1 }?.id
+        scenario = PreviewScenario(name: "N = 4, row open", accounts: scenario.accounts, account: scenario.account,
+                                   menuBarAccount: open, expanded: open)
+        return scenario
+    }
 
-    private static let second = AccountUsage(id: "acct2", label: "Second account", email: "second@example.com",
-                                             plan: "Ultra", status: "live", reason: nil, windows: [
-        UsageLimit(kind: "weekly_all", percent: 65, severity: "normal", resetsAt: resets(in: 116.5), modelName: nil),
-        UsageLimit(kind: "weekly_scoped", percent: 6, severity: "normal", resetsAt: resets(in: 116.5), modelName: "Fable"),
-    ], observedAt: Date().addingTimeInterval(-90))
+    /// One pool spent, so the spare pool heads its row; that row read an hour ago and still current. Opened, with the menu bar on it.
+    static var spentPool: PreviewScenario {
+        let feed = LimitsMonitor.fixture("ag-dry")
+        let open = feed.accounts.first { $0.pools.count > 1 }?.id
+        return PreviewScenario(name: "N = 4, pool spent", accounts: feed.accounts, account: feed.account,
+                               menuBarAccount: open, expanded: open)
+    }
 
-    private static let main = AccountUsage(id: "acct1", label: "Main account", email: "you@example.com",
-                                           plan: "Ultra", status: "live", reason: nil, windows: [
-        UsageLimit(kind: "weekly_all", percent: 100, severity: "normal", resetsAt: resets(in: 89.4), modelName: nil),
-        UsageLimit(kind: "weekly_scoped", percent: 4, severity: "normal", resetsAt: resets(in: 89.4), modelName: "Fable"),
-    ], observedAt: Date().addingTimeInterval(-90))
+    /// The main reading went stale: the poller fell back to this Mac.
+    static var offline: PreviewScenario {
+        let feed = LimitsMonitor.fixture("stale")
+        return PreviewScenario(name: "fallback", accounts: feed.accounts, account: feed.account, source: "mac-fallback",
+                               lamp: .bridgeOffline)
+    }
 
-    /// Signed out on this Mac: collapses to its header.
-    private static let mainSignedOutRow = AccountUsage(id: "acct1", label: "Main account", email: "you@example.com",
-                                                       plan: "Ultra", status: "removed-needs-reauth",
-                                                       reason: "Signed out of this Mac; not restored", windows: [
-        UsageLimit(kind: "weekly_all", percent: 99, severity: "normal", resetsAt: resets(in: 7), modelName: nil),
-    ], observedAt: Date().addingTimeInterval(-55 * 60))
-
-    static let accounts = PreviewScenario(name: "accounts", accounts: pair())
-
-    static let mainPicked = PreviewScenario(name: "main picked", accounts: pair(), menuBarAccount: "acct1",
-                                            noSleep: true, sendTo: ["Phone", "Agent"], lamp: .on(.first))
-
-    static let mainSignedOut = PreviewScenario(name: "main signed out", accounts: pair(main: mainSignedOutRow),
-                                               menuBarAccount: "acct2", sendTo: ["Phone", "Agent"],
-                                               sentTo: SendResult(target: "Agent", ok: false,
-                                                                  detail: "thread not found", at: Date()),
-                                               lamp: .off)
-
-    /// The poller missed three polls while the Second account ran hot.
-    static let secondStale = PreviewScenario(name: "second stale", accounts: pair(second: AccountUsage(
-        id: "acct2", label: "Second account", email: "second@example.com", plan: "Ultra", status: "live", reason: nil, windows: [
-            UsageLimit(kind: "weekly_all", percent: 84, severity: "warning", resetsAt: resets(in: 34), modelName: nil),
-            UsageLimit(kind: "weekly_scoped", percent: 22, severity: "normal", resetsAt: resets(in: 34), modelName: "Fable"),
-        ], observedAt: Date().addingTimeInterval(-22 * 60))), lamp: .noSignal)
-
-    static let unavailable = PreviewScenario(name: "unavailable", error: "Signed out, run /login", lamp: .bridgeOffline)
+    /// The README hero: today's four subscriptions; `hot` puts the menu bar on the fullest one.
+    static func hero(hot: Bool) -> PreviewScenario {
+        let feed = LimitsMonitor.fixture("N4")
+        let fullest = feed.accounts.max { ($0.week?.percent ?? -1) < ($1.week?.percent ?? -1) }?.id
+        return PreviewScenario(name: "hero", accounts: feed.accounts, account: feed.account,
+                               menuBarAccount: hot ? fullest : nil, sendTo: ["Phone", "Agent"])
+    }
 
     var monitor: LimitsMonitor {
-        LimitsMonitor(frozen: limits, error: error, stale: stale, accounts: accounts,
-                      account: accounts.isEmpty ? nil : "acct2", menuBarAccount: menuBarAccount)
+        LimitsMonitor(frozen: accounts, account: account, menuBarAccount: menuBarAccount, source: source)
     }
 }
 
@@ -163,7 +156,7 @@ enum PreviewHarness {
         let gap: CGFloat = 26
         let scenarios = ProcessInfo.processInfo.environment["PERCH_UI_PREVIEW"] == "hover" ? PreviewScenario.hovers : PreviewScenario.all
         let width = (UsagePopup.panelWidth + gap) * CGFloat(scenarios.count) + gap
-        let height: CGFloat = 560
+        let height: CGFloat = 720
 
         let content = HStack(alignment: .top, spacing: gap) {
                 ForEach(scenarios, id: \.name) { scenario in
@@ -172,7 +165,8 @@ enum PreviewHarness {
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: true)
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: false)
                         UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: scenario.noSleep), lamp: Lamp(frozen: scenario.lamp),
-                                   targets: scenario.targets, lampPaletteOpen: scenario.lampPaletteOpen,
+                                   targets: scenario.targets, expanded: scenario.expanded,
+                                   lampPaletteOpen: scenario.lampPaletteOpen,
                                    hover: HoverField(frozen: scenario.hover, group: scenario.hoverGroup,
                                                      point: scenario.hoverPoint),
                                    lampPaletteHover: HoverField(frozen: scenario.paletteHover?.rawValue, group: "palette"))
@@ -221,10 +215,9 @@ enum PreviewHarness {
     /// wallpaper, so no real account, email or number is in it.
     /// `PERCH_HERO=hot` stages a spent week on the menu bar account instead.
     @MainActor private static func presentHero() {
-        let monitor = (ProcessInfo.processInfo.environment["PERCH_HERO"] == "hot"
-            ? PreviewScenario.mainPicked : PreviewScenario.accounts).monitor
+        let monitor = PreviewScenario.hero(hot: ProcessInfo.processInfo.environment["PERCH_HERO"] == "hot").monitor
         let dark = !isLight
-        let size = CGSize(width: 520, height: 430)
+        let size = CGSize(width: 520, height: 560)
         // The real popover opens at the status item's left edge.
         let panelLeading: CGFloat = 112
 

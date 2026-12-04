@@ -1,41 +1,61 @@
 import Foundation
 import SwiftUI
 
-/// One rate-limit window: the weekly account total, or a weekly window scoped
-/// to a single model. The 5-hour session block is gone from both accounts
-/// (since 2026-10-31), so it is neither parsed nor drawn.
-struct UsageLimit: Identifiable, Equatable {
-    let kind: String
-    let percent: Int
-    let severity: String
-    let resetsAt: Date?
-    let modelName: String?
+/// How full a window is, said three ways: a word, a glyph, and colour last, so
+/// the state reads without colour. Under 70% used is normal, 70 to 89 is low,
+/// 90 or more is dry.
+enum Severity: String, Equatable {
+    case normal, low, dry
 
-    var id: String { modelName.map { "\(kind):\($0)" } ?? kind }
+    /// Banded on the exact figure, before any rounding, as the feed and the phone band.
+    init(used: Double) { self = used >= 90 ? .dry : used >= 70 ? .low : .normal }
+    init(used: Int) { self.init(used: Double(used)) }
 
-    /// "Week" for the account total, "Fable week" for a model's own window.
-    var title: String {
-        modelName.map { "\($0) week" } ?? "Week"
+    /// "low", "dry", or "limit" once the window is spent; nothing when normal.
+    func word(used: Int) -> String? {
+        self == .normal ? nil : used >= 100 ? "limit" : rawValue
     }
 
-    /// The meter fill. Brand colour while there is nothing to worry about.
-    var color: Color {
-        switch severity {
-        case "critical": .alert
-        case "warning":  .warn
-        default:         .accent
+    /// Half ring for low, filled triangle for dry.
+    var symbol: String? {
+        switch self {
+        case .normal: nil
+        case .low:    "circle.lefthalf.filled"
+        case .dry:    "triangle.fill"
         }
     }
 
-    /// The percentage itself stays plain until it means something. Three orange
-    /// numbers stacked up read as three warnings when none of them is one.
-    var valueColor: Color {
-        severity == "normal" ? .ink : color
+    var color: Color {
+        switch self {
+        case .normal: .sevNormal
+        case .low:    .sevLow
+        case .dry:    .sevDry
+        }
+    }
+}
+
+/// One window of one subscription: its week, its 5-hour window, or a model's own week.
+struct UsageLimit: Identifiable, Equatable {
+    /// weekly_all | session | weekly_scoped
+    let kind: String
+    /// Percent used, 0 to 100.
+    let percent: Int
+    let resetsAt: Date?
+    let modelName: String?
+    /// The unrounded percent used, when the feed gave one; the band comes from it.
+    var exact: Double? = nil
+
+    var id: String { modelName.map { "\(kind):\($0)" } ?? kind }
+
+    var title: String {
+        if kind == "session" { return "5-hour" }
+        return modelName.map { "\($0) week" } ?? "Week"
     }
 
-    /// Two units at most, "now", "14m", "2h 14m", "3d 5h", for the strip
-    /// column and for the menu bar. A zero small unit is dropped, so a reset
-    /// exactly two hours out reads "2h", not "2h 0m".
+    var severity: Severity { Severity(used: exact ?? Double(percent)) }
+
+    /// Two units at most, "now", "14m", "2h 14m", "3d 5h". A zero small unit
+    /// is dropped, so a reset exactly two hours out reads "2h", not "2h 0m".
     func countdown(from now: Date = Date()) -> String {
         guard let resetsAt else { return "" }
 
@@ -53,336 +73,226 @@ struct UsageLimit: Identifiable, Equatable {
         }
     }
 
-    /// The window this number was observed in has rolled over, so the number
-    /// describes a window that no longer exists. `now` comes from the view's
-    /// clock: a card drawn a minute before a reset must flip when the reset
-    /// passes, not when the next poll happens to redraw it.
+    /// The window this number was observed in has rolled over. `now` comes from
+    /// the view's clock, so a card flips when the reset passes, not at the next poll.
     func hasReset(at now: Date = Date()) -> Bool {
         resetsAt.map { $0 <= now } ?? false
     }
 }
 
-/// One Claude account's own windows, as the perch-usage LaunchAgent last saw
-/// them. Accounts have separate limits on separate clocks, so nothing here is
-/// ever added up or averaged across accounts.
+/// Burn against the rate that would use the window exactly by its reset.
+struct Pace: Equatable {
+    let need: Double?
+    let burn: Double?
+    /// under | on | over
+    let verdict: String?
+}
+
+/// One quota pool inside a subscription (Google AI Ultra has two), with the
+/// routing policy in force for it.
+struct Pool: Identifiable, Equatable {
+    let id: String
+    /// drain_first | default | overflow_only | standby
+    let policy: String
+    let why: String?
+    let until: Date?
+    /// The binding window's percent left.
+    let left: Double?
+    let resetsAt: Date?
+    let pace: Pace?
+    /// Every window of the pool (its 5-hour and its week), not only the binding one.
+    var windows: [UsageLimit] = []
+
+    var used: Int? { left.map { min(100, max(0, Int((100 - $0).rounded()))) } }
+
+    /// DRAIN, SPARE or HOLD; the default policy shows nothing.
+    var chip: String? {
+        switch policy {
+        case "drain_first":   "DRAIN"
+        case "overflow_only": "SPARE"
+        case "standby":       "HOLD"
+        default:              nil
+        }
+    }
+
+    /// "on pace", "ahead: 3.3%/h vs 0.7%/h needed", or "behind: will leave ~40%".
+    func paceLine(at now: Date) -> String? {
+        guard let pace, let verdict = pace.verdict else { return nil }
+        switch verdict {
+        case "on":
+            return "on pace"
+        case "over":
+            guard let burn = pace.burn, let need = pace.need else { return nil }
+            return String(format: "ahead: %.1f%%/h vs %.1f%%/h needed", burn, need)
+        case "under":
+            guard let left, let burn = pace.burn, let resetsAt else { return nil }
+            let leave = max(0, left - burn * max(0, resetsAt.timeIntervalSince(now)) / 3600)
+            return "behind: will leave ~\(Int(leave.rounded()))%"
+        default:
+            return nil
+        }
+    }
+}
+
+/// One subscription, as the poller last mirrored it from its main reader (or
+/// read it on this Mac when that reader was down). Windows of different subscriptions are never
+/// added up or averaged.
 struct AccountUsage: Identifiable, Equatable {
     let id: String
-    /// His own name for the account, from accounts.json ("Main account").
     let label: String?
     let email: String?
-    /// The plan as perch-usage reports it ("Ultra"), shown as given.
     let plan: String?
     /// live | cached | unavailable | removed-needs-reauth
     let status: String
     let reason: String?
     let windows: [UsageLimit]
     let observedAt: Date?
+    /// The 2-character badge.
+    var short: String = ""
+    var rank: Int?
+    /// ok | stale | unreadable | signed_out | unmetered; nil on a row without the feed's v2 block.
+    var fleetStatus: String?
+    /// The poller's main reader, or mac-fallback.
+    var source: String?
+    var headline: String?
+    var pools: [Pool] = []
+    /// When the poller last wrote state.json; nil in frozen previews.
+    var feedAt: Date?
 
-    /// Signed out on this Mac: the numbers are history, kept for reference.
-    var isSignedOut: Bool { status == "removed-needs-reauth" }
+    /// Signed out: the numbers are history, kept for reference.
+    var isSignedOut: Bool { status == "removed-needs-reauth" || fleetStatus == "signed_out" }
 
-    /// The id is for data only; a registry without a label falls back to the email.
+    /// A pool with no usage window (Devin): it is either active or not.
+    var isUnmetered: Bool { fleetStatus == "unmetered" }
+
     var name: String { label ?? email ?? id }
 
+    var badge: String { short.isEmpty ? String(id.prefix(2)).uppercased() : short }
+
     func window(_ kind: String) -> UsageLimit? { windows.first { $0.kind == kind } }
+
+    var headlinePool: Pool? { pools.first { $0.id == headline } ?? pools.first }
+
+    var otherPools: [Pool] { pools.filter { $0.id != headlinePool?.id } }
+
+    var week: UsageLimit? { window("weekly_all") }
+
+    /// The worst of the week (unless it has reset) and every other pool: the one
+    /// figure the row's word and its glyph both come from.
+    func worstUsed(at now: Date) -> Int { min(100, max(0, Int(worstExact(at: now).rounded()))) }
+
+    func severity(at now: Date) -> Severity { Severity(used: worstExact(at: now)) }
+
+    private func worstExact(at now: Date) -> Double {
+        ([week].compactMap { $0 }.filter { !$0.hasReset(at: now) }.map { $0.exact ?? Double($0.percent) }
+         + otherPools.compactMap { $0.left.map { 100 - $0 } }).max() ?? 0
+    }
 
     /// Three missed polls.
     static let staleAfter: TimeInterval = 15 * 60
 
-    /// Not read live within the last 15 minutes, so the numbers may have moved.
-    /// Age only, not status: one poll 429'd by the shared usage endpoint marks the
-    /// row cached while its numbers are still minutes old (acct2, 2026-10-27).
+    /// The feed's word for the row: its writer ages each reading against that
+    /// reader's own limit (a Claude login within minutes, a cached reading within
+    /// hours). The poller going silent for three polls turns every row stale. A
+    /// row without the feed's status falls back to its own 15-minute age. An
+    /// unmetered pool has no reading to age.
     func isStale(at now: Date) -> Bool {
-        observedAt.map { now.timeIntervalSince($0) > Self.staleAfter } ?? true
+        if isUnmetered { return false }
+        if let feedAt, now.timeIntervalSince(feedAt) > Self.staleAfter { return true }
+        guard let fleetStatus else { return observedAt.map { now.timeIntervalSince($0) > Self.staleAfter } ?? true }
+        return fleetStatus == "stale" || fleetStatus == "unreadable"   // unreadable keeps only old figures
     }
 }
 
-/// Reads Anthropic's OAuth usage endpoint, percent of limit per window, which
-/// is the "am I about to be cut off" number. Dollars spent cannot answer that.
-///
-/// The token is read from the Keychain on every fetch and never written to disk
-/// or logged.
+/// Follows ~/.local/state/perch-usage/state.json, which the perch-usage poller
+/// writes every 300 s from one reading of every subscription. Perch
+/// makes no network call and reads no credential.
 @Observable
 final class LimitsMonitor {
 
-    private(set) var limits: [UsageLimit] = []
-    private(set) var model: String?
-    private(set) var error: String?
-
-    /// Set when a fetch failed but earlier numbers are still on screen. The
-    /// panel keeps showing them rather than blanking out.
-    private(set) var isStale = false
-
-    /// Every account perch-usage polls, signed-in first, and which of them the
-    /// menu bar numbers belong to. Empty when its state file is missing.
+    /// Every subscription, in the feed's rank order, and which one the poller
+    /// names the default.
     private(set) var accounts: [AccountUsage] = []
     private(set) var account: String?
+    /// The poller's main reader, or mac-fallback while that reading is missing or stale.
+    private(set) var source: String?
 
-    /// The account the menu bar title follows, as chosen in the panel.
-    /// nil follows perch-usage's default account.
+    /// The subscription the menu bar title follows, as chosen in the panel.
+    /// nil follows the poller's default.
     private(set) var menuBarAccount: String? = UserDefaults.standard.string(forKey: LimitsMonitor.menuBarAccountKey)
     private static let menuBarAccountKey = "menuBarAccount"
     @ObservationIgnored private var accountsStamp: Date?
 
-    /// The endpoint drops persistently-429ing callers into a punitive bucket.
-    /// 180s is the documented-safe floor; countdowns tick off `resetsAt`
-    /// locally, so a slower poll costs nothing on screen.
-    private static let interval: TimeInterval = 180
-    private static let url = URL(string: "https://api.anthropic.com/api/oauth/usage")!
-
-    private var timer: Timer?
-    private var userAgent: String?
-
     init() {
         reloadAccountsIfChanged()
-        Task { await refresh() }
-
-        timer = Timer.scheduledTimer(withTimeInterval: Self.interval, repeats: true) { [weak self] _ in
-            Task { await self?.refresh() }
-        }
     }
 
-    deinit { timer?.invalidate() }
-
     #if DEBUG
-    /// Seeded and inert, for the preview harness. Real data is `normal` almost
-    /// all the time, so warning and critical would otherwise ship unrendered.
-    init(frozen limits: [UsageLimit], model: String? = "opus-5", error: String? = nil, stale: Bool = false,
-         accounts: [AccountUsage] = [], account: String? = nil, menuBarAccount: String? = nil) {
+    /// Seeded and inert, for the preview harness and the launch check.
+    init(frozen accounts: [AccountUsage], account: String? = nil, menuBarAccount: String? = nil,
+         source: String? = "remote") {
         self.accounts = accounts
         self.account = account
         self.menuBarAccount = menuBarAccount
-        self.limits = limits
-        self.isStale = stale
-        self.model = model
-        self.error = error
+        self.source = source
     }
     #endif
 
-    // MARK: - Fetch
-
-    func refresh() async {
-        do {
-            let parsed = try Self.parse(await fetch())
-            let settingsModel = Self.configuredModel()
-            Self.publish(parsed)
-            await MainActor.run {
-                self.limits = parsed
-                self.model = settingsModel
-                self.error = nil
-                self.isStale = false
-            }
-        } catch {
-            let reason = (error as? UsageError)?.hint ?? "Usage API unreachable"
-            await MainActor.run {
-                self.error = reason
-                self.isStale = !self.limits.isEmpty
-            }
-        }
-    }
-
-    enum UsageError: Error {
-        case keychain, expired, http(Int)
-
-        var hint: String {
-            switch self {
-            case .keychain:    "Keychain access denied"
-            case .expired:     "Session expired, run /login"
-            case .http(let c): "Usage API returned \(c)"
-            }
-        }
-    }
-
-    private func fetch() async throws -> Data {
-        var request = URLRequest(url: Self.url, timeoutInterval: 20)
-        request.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization")
-        request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
-        // A generic User-Agent lands this endpoint in a punitive rate-limit
-        // bucket that returns persistent 429s.
-        request.setValue("claude-code/\(await version())", forHTTPHeaderField: "User-Agent")
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw UsageError.http(status) }
-        return data
-    }
-
-    /// Shells out to `security` rather than calling `SecItemCopyMatching`: the
-    /// Keychain ACL on this item is granted to that binary already, and Perch's
-    /// own signature changes on every rebuild.
-    private func token() async throws -> String {
-        guard let output = await Shell.run(
-            "/usr/bin/security",
-            arguments: ["find-generic-password", "-s", "Claude Code-credentials", "-w"]
-        ),
-        let data = output.data(using: .utf8),
-        let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-        let oauth = root["claudeAiOauth"] as? [String: Any],
-        let accessToken = oauth["accessToken"] as? String else { throw UsageError.keychain }
-
-        // expiresAt is milliseconds since the epoch, not seconds.
-        let expiresAt = (oauth["expiresAt"] as? Double ?? 0) / 1000
-        guard expiresAt > Date().timeIntervalSince1970 else { throw UsageError.expired }
-
-        return accessToken
-    }
-
-    private func version() async -> String {
-        if let userAgent { return userAgent }
-
-        let paths = [
-            ("~/.local/bin/claude" as NSString).expandingTildeInPath,
-            "/opt/homebrew/bin/claude",
-            "/usr/local/bin/claude"
-        ]
-        var found: String?
-        if let executable = paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
-            found = await Shell.run(executable, arguments: ["--version"])?
-                .split(separator: " ").first.map(String.init)
-        }
-
-        let resolved = found ?? "2.1.0"
-        userAgent = resolved
-        return resolved
-    }
-
-    // MARK: - Parsing
-
-    /// The payload also carries a dozen null-valued codename windows
-    /// (`nimbus_quill`, `tangelo`, …). `limits` is the normalised view of all
-    /// of them and the only thing worth decoding.
-    static func parse(_ data: Data) throws -> [UsageLimit] {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let raw = root["limits"] as? [[String: Any]] else { throw UsageError.http(0) }
-
-        return raw.compactMap { entry -> UsageLimit? in
-            guard let kind = entry["kind"] as? String,
-                  let percent = entry["percent"] as? Int else { return nil }
-
-            // Weekly windows only: the 5-hour session block no longer applies.
-            // A scoped weekly window at 0% is a model nobody is using.
-            guard kind.hasPrefix("weekly"), kind != "weekly_scoped" || percent > 0 else { return nil }
-
-            let model = (entry["scope"] as? [String: Any])?["model"] as? [String: Any]
-
-            return UsageLimit(
-                kind: kind,
-                percent: min(max(percent, 0), 100),
-                severity: entry["severity"] as? String ?? "normal",
-                resetsAt: (entry["resets_at"] as? String).flatMap(ISO8601DateFormatter.usage.date(from:)),
-                modelName: model?["display_name"] as? String
-            )
-        }
-    }
-
-    // MARK: - Widget feed
-
-    /// Mirrors each successful fetch into Scriptable's iCloud folder, where the
-    /// companion iOS widget (`Widget/Perch Usage.js`) reads it. Percentages and
-    /// reset times only, never the token. A no-op unless Scriptable's folder
-    /// already exists.
-    private static let scriptableDirectory = FileManager.default.homeDirectoryForCurrentUser
-        .appending(path: "Library/Mobile Documents/iCloud~dk~simonbs~Scriptable/Documents")
-
-    private static func publish(_ limits: [UsageLimit]) {
-        guard FileManager.default.fileExists(atPath: scriptableDirectory.path) else { return }
-
-        let payload: [String: Any] = [
-            "fetchedAt": Date().timeIntervalSince1970,
-            "limits": limits.map { limit -> [String: Any] in
-                [
-                    "kind": limit.kind,
-                    "percent": limit.percent,
-                    "severity": limit.severity,
-                    "resetsAt": limit.resetsAt.map(\.timeIntervalSince1970) ?? NSNull() as Any,
-                    "model": limit.modelName ?? NSNull() as Any
-                ]
-            }
-        ]
-
-        if let data = try? JSONSerialization.data(withJSONObject: payload) {
-            try? data.write(to: scriptableDirectory.appending(path: "perch-usage.json"), options: .atomic)
-        }
-    }
-
-    private static func configuredModel() -> String? {
-        let path = ("~/.claude/settings.json" as NSString).expandingTildeInPath
-        guard let data = FileManager.default.contents(atPath: path),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        return root["model"] as? String
-    }
-
     // MARK: - Menu bar
 
-    /// The window the menu bar carries: the weekly account total.
-    var headline: UsageLimit? {
-        limits.first { $0.kind == "weekly_all" }
-    }
+    /// Awake while the chosen subscription has a live reading.
+    var owlAwake: Bool { selectedAccount?.status == "live" }
 
-    /// Awake while there is a live reading to watch; dozing before the first
-    /// fetch and while the chosen account is signed out.
-    var owlAwake: Bool {
-        isMultiAccount ? selectedAccount?.status == "live" : !limits.isEmpty
-    }
-
-    /// Red owl: any window critical, or the numbers shown are failing to refresh.
-    /// A signed-out account is a known state the user chose to watch, not a failure.
+    /// Alert: the chosen subscription is missing, stale, or dry. A signed-out or
+    /// unmetered choice is a known state, not a failure.
     var owlAlert: Bool {
-        guard isMultiAccount else { return error != nil || limits.contains { $0.severity == "critical" } }
+        guard !accounts.isEmpty else { return false }
         guard let picked = selectedAccount else { return true }
-        return (!picked.isSignedOut && picked.isStale(at: Date())) || picked.windows.contains { $0.severity == "critical" }
+        if picked.isSignedOut || picked.isUnmetered { return false }
+        return picked.isStale(at: Date()) || picked.severity(at: Date()) == .dry
     }
 
-    /// nil while there is no current week to show: no reading yet, a
-    /// signed-out account, or a window that has already rolled over.
+    /// nil while there is no current week to show.
     func menuBarReading(at now: Date = Date()) -> MenuBarReading? {
-        let week = isMultiAccount ? selectedAccount.flatMap { $0.isSignedOut ? nil : $0.window("weekly_all") } : headline
-        guard let week, !week.hasReset(at: now) else { return nil }
-        return MenuBarReading(account: isMultiAccount ? menuBarAccountID : nil, percent: week.percent, severity: week.severity)
+        guard let picked = selectedAccount, !picked.isSignedOut, let week = picked.week, !week.hasReset(at: now)
+        else { return nil }
+        return MenuBarReading(account: menuBarAccountID, percent: week.percent, severity: week.severity.rawValue)
     }
 
     var menuBarTitle: String { menuBarTitle(at: Date()) }
 
-    /// With several accounts the title and that account's card read the same
-    /// state.json row, so they can never disagree. The title is numbers only,
-    /// whichever account is picked: which one it is shows in the panel, as the
-    /// filled ring. A chosen account that is missing, signed
-    /// out or stale says so: never another account's numbers in its place.
+    /// The chosen subscription's week, percent used, with its state in words when
+    /// it is not normal ("93% dry"). A signed-out or stale choice says so. A
+    /// choice missing from the feed follows the first row, and the panel's mark
+    /// moves with it.
     func menuBarTitle(at now: Date) -> String {
-        guard isMultiAccount else { return fetchedTitle }
-        guard let picked = selectedAccount else { return "Account not found" }
+        guard !accounts.isEmpty else { return "Usage …" }
+        guard let picked = selectedAccount else { return "Usage …" }
         if picked.isSignedOut { return "Signed out" }
-        guard let week = picked.window("weekly_all") else { return "Usage unavailable" }
+        if picked.isUnmetered { return "Active" }
+        guard let week = picked.week else { return "Usage unavailable" }
 
-        let part = week.hasReset(at: now) ? "Reset" : "\(week.percent)%"
-        return part + (picked.isStale(at: now) ? " · stale" : "")
-    }
-
-    /// "44%": the week's percent used, never remaining, beside the owl the way
-    /// the battery item shows its charge. With no successful fetch
-    /// yet it says so rather than guessing 0. "stale" is appended when the
-    /// last fetch failed.
-    private var fetchedTitle: String {
-        guard let headline else { return error == nil ? "Usage …" : "Usage unavailable" }
-        return "\(headline.percent)%" + (isStale ? " · stale" : "")
+        let stale = picked.isStale(at: now) ? " · stale" : ""
+        if week.hasReset(at: now) { return "Reset" + stale }
+        let word = week.severity.word(used: week.percent).map { " " + $0 } ?? ""
+        return "\(week.percent)%" + word + stale
     }
 
     // MARK: - Accounts
 
-    /// Written every 300 s by the perch-usage LaunchAgent, which polls each
-    /// account with that account's own keychain item. Perch only reads it: no
-    /// extra token, no extra call against the endpoint's rate limit.
     private static let accountsPath = ("~/.local/state/perch-usage/state.json" as NSString).expandingTildeInPath
 
-    static func readAccounts() -> (account: String?, accounts: [AccountUsage]) {
-        FileManager.default.contents(atPath: accountsPath).map(parseAccounts) ?? (nil, [])
+    static func readAccounts() -> Feed {
+        FileManager.default.contents(atPath: accountsPath).map { parseAccounts($0) } ?? Feed()
     }
 
-    /// Cards and the panel's picker take over once there is more than one account.
-    var isMultiAccount: Bool { accounts.count > 1 }
-
-    var menuBarAccountID: String? { menuBarAccount ?? account }
+    /// The pinned row, else the poller's default; when the feed has neither (a row
+    /// disabled at the source), the first row by rank. The pin is kept, so the row
+    /// takes the menu bar back when it returns.
+    var menuBarAccountID: String? {
+        let wanted = menuBarAccount ?? account
+        return accounts.contains { $0.id == wanted } ? wanted : accounts.first?.id
+    }
 
     var selectedAccount: AccountUsage? { accounts.first { $0.id == menuBarAccountID } }
 
@@ -402,25 +312,51 @@ final class LimitsMonitor {
         let read = Self.readAccounts()
         guard stamp == nil || !read.accounts.isEmpty else { return }
         accountsStamp = stamp
-        (account, accounts) = read
+        (account, source) = (read.account, read.source)
+        accounts = read.accounts.map { var row = $0; row.feedAt = stamp; return row }
+    }
+
+    struct Feed {
+        var account: String?
+        var source: String?
+        var accounts: [AccountUsage] = []
     }
 
     /// Missing or malformed pieces drop out rather than failing the file: an
-    /// unavailable account has no windows at all, and that is a state to show.
-    static func parseAccounts(_ data: Data) -> (account: String?, accounts: [AccountUsage]) {
+    /// unavailable subscription has no windows at all, and that is a state to
+    /// show. Rows keep the feed's rank order. `shift` moves every date, so the
+    /// fixed-clock fixtures read as current.
+    static func parseAccounts(_ data: Data, shift: TimeInterval = 0) -> Feed {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let raw = root["accounts"] as? [String: [String: Any]] else { return (nil, []) }
+              let raw = root["accounts"] as? [String: [String: Any]] else { return Feed() }
 
+        func when(_ value: Any?) -> Date? { date(value)?.addingTimeInterval(shift) }
+        func number(_ value: Any?) -> Double? { (value as? NSNumber)?.doubleValue }
         func window(_ kind: String, _ value: Any?, model: String? = nil) -> UsageLimit? {
-            guard let value = value as? [String: Any],
-                  let percent = value["usage_percent"] as? Int else { return nil }
-            return UsageLimit(kind: kind, percent: min(max(percent, 0), 100),
-                              severity: value["severity"] as? String ?? "normal",
-                              resetsAt: date(value["resets_at"]), modelName: model)
+            guard let value = value as? [String: Any], let used = number(value["usage_percent"]) else { return nil }
+            return UsageLimit(kind: kind, percent: min(max(Int(used.rounded()), 0), 100),
+                              resetsAt: when(value["resets_at"]), modelName: model, exact: used)
         }
 
-        let accounts = raw.map { id, entry in
-            let fable = window("weekly_scoped", (entry["models"] as? [String: Any])?["fable"], model: "Fable")
+        let accounts = raw.map { id, entry -> AccountUsage in
+            let v2 = entry["v2"] as? [String: Any] ?? [:]
+            let models = (entry["models"] as? [String: Any] ?? [:]).sorted { $0.key < $1.key }
+                .compactMap { window("weekly_scoped", $0.value, model: $0.key.capitalized) }
+            let pools = (v2["pools"] as? [[String: Any]] ?? []).map { p -> Pool in
+                let binding = p["binding"] as? [String: Any]
+                let pace = p["pace"] as? [String: Any]
+                return Pool(id: p["pool"] as? String ?? "main", policy: p["policy"] as? String ?? "default",
+                            why: p["policy_why"] as? String, until: when(p["policy_until"]),
+                            left: number(binding?["left"]), resetsAt: when(binding?["resets_at"]),
+                            pace: pace.map { Pace(need: number($0["need_per_hour"]), burn: number($0["burn_per_hour"]),
+                                                  verdict: $0["verdict"] as? String) },
+                            windows: (p["windows"] as? [[String: Any]] ?? []).compactMap { w in
+                                guard let left = number(w["left"]), !((w["id"] as? String) ?? "").hasPrefix("model:") else { return nil }
+                                return UsageLimit(kind: w["kind"] as? String == "5h" ? "session" : "weekly_all",
+                                                  percent: min(max(Int((100 - left).rounded()), 0), 100),
+                                                  resetsAt: when(w["resets_at"]), modelName: nil, exact: 100 - left)
+                            })
+            }
             return AccountUsage(
                 id: id,
                 label: entry["label"] as? String,
@@ -428,53 +364,104 @@ final class LimitsMonitor {
                 plan: (entry["plan"] as? String).flatMap { $0.isEmpty ? nil : $0 },
                 status: entry["status"] as? String ?? "unavailable",
                 reason: entry["reason"] as? String,
-                windows: [window("weekly_all", entry["weekly"]), fable]
-                    .compactMap { $0 },
-                observedAt: date(entry["observed_at"])
+                windows: [window("weekly_all", entry["weekly"]), window("session", entry["session"])].compactMap { $0 }
+                    + models,
+                observedAt: when(entry["observed_at"]),
+                short: v2["short"] as? String ?? "",
+                rank: (v2["rank"] as? NSNumber)?.intValue,
+                fleetStatus: v2["status"] as? String,
+                source: entry["source"] as? String,
+                headline: v2["headline"] as? String,
+                pools: pools
             )
         }
-        // Signed-in accounts first, then by id: the one you can spend leads.
-        return (root["account"] as? String,
-                accounts.sorted { ($0.isSignedOut ? 1 : 0, $0.id) < ($1.isSignedOut ? 1 : 0, $1.id) })
+        return Feed(account: root["account"] as? String, source: root["source"] as? String,
+                    accounts: accounts.sorted { ($0.rank ?? .max, $0.id) < ($1.rank ?? .max, $1.id) })
     }
 
-    /// The writer emits timestamps both with and without fractional seconds.
+    /// The writer emits timestamps with and without fractional seconds.
     private static func date(_ value: Any?) -> Date? {
         guard let string = value as? String else { return nil }
         return ISO8601DateFormatter.usage.date(from: string) ?? ISO8601DateFormatter().date(from: string)
     }
 
     #if DEBUG
-    /// Pins the headline window and the scoped-window filter, the two rules that
-    /// decide what the menu bar says.
+    /// The feed's golden fixtures, as the poller maps them, made current.
+    static func fixture(_ name: String, now: Date = Date()) -> Feed {
+        parseAccounts(Data((Fixtures.states[name] ?? "").utf8), shift: now.timeIntervalSince1970 - Fixtures.clock)
+    }
+
+    /// Pins the rules that decide what the menu bar and the cards say.
     static func selfCheck() {
-        let payload = """
-        {"limits":[
-          {"kind":"session","percent":4,"severity":"normal","resets_at":"2026-08-31T09:00:00.000000+00:00","scope":null},
-          {"kind":"weekly_all","percent":44,"severity":"normal","resets_at":"2026-08-31T09:00:00.000000+00:00","scope":null},
-          {"kind":"weekly_scoped","percent":41,"severity":"normal","resets_at":null,"scope":{"model":{"display_name":"Fable"}}},
-          {"kind":"weekly_scoped","percent":0,"severity":"normal","resets_at":null,"scope":{"model":{"display_name":"Opus"}}}
-        ]}
-        """
-        let parsed = try! parse(Data(payload.utf8))
-        assert(parsed.map(\.kind) == ["weekly_all", "weekly_scoped"], "session or 0% scoped window kept: \(parsed.map(\.kind))")
-        assert(parsed[0].resetsAt != nil, "fractional-second resets_at failed to decode")
-        assert(parsed[1].title == "Fable week", "got \(parsed[1].title)")
+        // Every golden fixture: N rows, in rank order, each with its badge.
+        for (name, n) in [("N1", 1), ("N2", 2), ("N3", 3), ("N4", 4), ("N6", 6), ("N7", 7), ("N9", 9)] {
+            let feed = fixture(name)
+            assert(feed.accounts.count == n, "\(name): \(feed.accounts.count) rows")
+            let ranks = feed.accounts.compactMap(\.rank)
+            assert(ranks.count == n && ranks == ranks.sorted(), "\(name): ranks \(ranks)")
+            assert(feed.accounts.allSatisfy { $0.short.count == 2 && !$0.pools.isEmpty }, "\(name): badge or pools missing")
+            assert(feed.source != "mac-fallback" && feed.accounts.filter { $0.fleetStatus == "ok" }.allSatisfy { !$0.isStale(at: Date()) },
+                   "\(name): a fresh row reads stale")
+        }
 
-        // Frozen, not live: a live monitor's init reads the Keychain and calls
-        // the endpoint before the timer can be stopped.
-        let monitor = LimitsMonitor(frozen: [])
+        // An unmetered pool says Active, never "Usage unavailable" or a percent.
+        let today = fixture("N4")
+        let unmetered = today.accounts.first { $0.isUnmetered }!
+        assert(unmetered.week == nil && !unmetered.isStale(at: Date()))
+        let pinned = LimitsMonitor(frozen: today.accounts, account: today.account, menuBarAccount: unmetered.id)
+        assert(pinned.menuBarTitle == "Active" && !pinned.owlAlert, "got '\(pinned.menuBarTitle)'")
 
-        monitor.limits = parsed
-        assert(monitor.menuBarTitle == "44%", "got '\(monitor.menuBarTitle)'")
+        // A two-pool row: the headline pool's week leads, the other pool rides along with its own policy.
+        let twoPool = today.accounts.first { $0.pools.count > 1 }!
+        assert(twoPool.otherPools.count == 1 && twoPool.otherPools[0].chip == "SPARE" && twoPool.week != nil)
+        assert(twoPool.otherPools[0].windows.map(\.title) == ["5-hour", "Week"], "the other pool's windows: \(twoPool.otherPools[0].windows.map(\.title))")
 
-        monitor.limits = [parsed[1]]
-        assert(monitor.menuBarTitle == "Usage …" || monitor.menuBarTitle == "Usage unavailable",
-               "no week window must not read as 0%: '\(monitor.menuBarTitle)'")
+        // The word and the glyph come from one reading: a week already reset never says limit beside a low ring.
+        let resetWeek = AccountUsage(id: "x", label: nil, email: nil, plan: nil, status: "live", reason: nil,
+            windows: [UsageLimit(kind: "weekly_all", percent: 100, resetsAt: Date().addingTimeInterval(-60), modelName: nil)],
+            observedAt: Date(), fleetStatus: "ok", headline: "main",
+            pools: [Pool(id: "main", policy: "default", why: nil, until: nil, left: 0, resetsAt: nil, pace: nil),
+                    Pool(id: "spare", policy: "default", why: nil, until: nil, left: 25, resetsAt: nil, pace: nil)])
+        assert(resetWeek.worstUsed(at: Date()) == 75 && resetWeek.severity(at: Date()) == .low)
 
-        monitor.limits = []
-        assert(monitor.menuBarTitle == "Usage …" || monitor.menuBarTitle == "Usage unavailable",
-               "empty limits must not read as 0%: '\(monitor.menuBarTitle)'")
+        // Staleness is the feed's word, per row: a cached reading an hour old is ok under its reader's 6 h limit,
+        // and a spent pool still says so when another pool heads the row.
+        let dryFeed = fixture("ag-dry")
+        let spent = dryFeed.accounts.first { $0.pools.count > 1 }!
+        assert(spent.fleetStatus == "ok" && !spent.isStale(at: Date()), "an ok row an hour old reads stale")
+        assert(spent.headline != spent.pools.first?.id && spent.severity(at: Date()) == .dry)
+        let onSpent = LimitsMonitor(frozen: dryFeed.accounts, account: dryFeed.account, menuBarAccount: spent.id)
+        assert(!onSpent.menuBarTitle.contains("stale") && onSpent.owlAlert, "got '\(onSpent.menuBarTitle)'")
+        // A row the writer could not read (past its grace) keeps old figures: they read stale, never current.
+        var unread = spent
+        unread.fleetStatus = "unreadable"
+        assert(unread.isStale(at: Date()), "an unreadable row's old figure reads as current")
+        // A poller that stopped writing for three polls turns every metered row stale.
+        var silent = spent
+        silent.feedAt = Date().addingTimeInterval(-16 * 60)
+        assert(silent.isStale(at: Date()))
+
+        // The default login disabled, or a pinned row gone: the menu bar follows the first row, never "not found".
+        for (def, pin) in [("gone", nil), (today.account, "gone")] as [(String?, String?)] {
+            let m = LimitsMonitor(frozen: today.accounts, account: def, menuBarAccount: pin)
+            assert(m.selectedAccount?.id == today.accounts.first?.id && m.menuBarAccountID == today.accounts.first?.id,
+                   "default \(def ?? "nil"), pin \(pin ?? "nil"): \(m.menuBarTitle)")
+        }
+
+        // A stale reading is said, not hidden.
+        let stale = fixture("stale")
+        assert(stale.accounts.filter { $0.week != nil }.allSatisfy { $0.isStale(at: Date()) && $0.status == "cached" })
+
+        // Severity: the bands, the words and the glyphs.
+        assert([0, 69, 70, 89, 90, 100].map { Severity(used: $0) } == [.normal, .normal, .low, .low, .dry, .dry])
+        // Banded before rounding, as the feed and the phone band: 89.6 used is low, though it reads 90%.
+        let edge = Data(#"{"accounts":{"a":{"weekly":{"usage_percent":89.6},"v2":{"headline":"main","pools":[{"pool":"main","binding":{"left":10.4}},{"pool":"side","binding":{"left":10.4}}]}}}}"#.utf8)
+        let edgeRow = LimitsMonitor.parseAccounts(edge).accounts[0]
+        assert(edgeRow.week?.percent == 90 && edgeRow.week?.severity == .low && edgeRow.severity(at: Date()) == .low,
+               "89.6 used must band low")
+        assert(Severity.dry.word(used: 100) == "limit" && Severity.dry.word(used: 93) == "dry"
+               && Severity.low.word(used: 75) == "low" && Severity.normal.word(used: 10) == nil)
+        assert(Severity.normal.symbol == nil && Severity.low.symbol != nil && Severity.dry.symbol != nil)
 
         // Both units, and the zero one dropped.
         let cases: [(TimeInterval, String)] = [
@@ -482,88 +469,71 @@ final class LimitsMonitor {
             (277_200, "3d 5h"), (259_200, "3d"),
         ]
         for (seconds, expected) in cases {
-            let limit = UsageLimit(kind: "weekly_all", percent: 1, severity: "normal",
-                                   resetsAt: Date().addingTimeInterval(seconds), modelName: nil)
+            let limit = UsageLimit(kind: "weekly_all", percent: 1, resetsAt: Date().addingTimeInterval(seconds), modelName: nil)
             assert(limit.countdown() == expected, "\(seconds)s gave '\(limit.countdown())', want '\(expected)'")
         }
 
         // Injected clock: a window that reset a minute ago is passed, not "1m".
         let reset = ISO8601DateFormatter().date(from: "2026-10-09T15:39:00Z")!
-        let expiring = UsageLimit(kind: "weekly_all", percent: 4, severity: "normal", resetsAt: reset, modelName: nil)
+        let expiring = UsageLimit(kind: "weekly_all", percent: 4, resetsAt: reset, modelName: nil)
         assert(!expiring.hasReset(at: reset.addingTimeInterval(-60)) && expiring.countdown(from: reset.addingTimeInterval(-60)) == "1m")
         assert(expiring.hasReset(at: reset), "a reset at exactly now is passed")
-        assert(expiring.hasReset(at: reset.addingTimeInterval(60)))
 
-        // Accounts: signed-in first, both timestamp shapes, Fable kept, the
-        // feed's null session dropped, plan as given, garbage empty.
+        // Pace lines.
+        let resets = Date().addingTimeInterval(10 * 3600)
+        func pool(_ verdict: String, burn: Double) -> Pool {
+            Pool(id: "main", policy: "default", why: nil, until: nil, left: 50, resetsAt: resets,
+                 pace: Pace(need: 5, burn: burn, verdict: verdict))
+        }
+        assert(pool("on", burn: 5).paceLine(at: Date()) == "on pace")
+        assert(pool("over", burn: 9).paceLine(at: Date()) == "ahead: 9.0%/h vs 5.0%/h needed")
+        assert(pool("under", burn: 1).paceLine(at: Date()) == "behind: will leave ~40%")
+
+        // Rows from a hand-written state.json: rank order, both timestamp shapes,
+        // Fable kept, a null session dropped, plan as given, garbage empty.
         let state = """
-        {"account":"acct2","accounts":{
-          "acct1":{"status":"removed-needs-reauth","plan":"Ultra","session":null,
+        {"account":"acct2","source":"mac-fallback","accounts":{
+          "acct1":{"status":"removed-needs-reauth","plan":"Ultra","session":null,"v2":{"short":"A1","rank":2,"status":"signed_out"},
                    "weekly":{"usage_percent":99,"resets_at":"2026-10-09T15:39:00+00:00"},"observed_at":"2026-10-09T15:05:48+00:00"},
-          "acct2":{"status":"live","plan":"Ultra","session":{"usage_percent":8,"resets_at":"2026-10-09T19:59:00+00:00"},
-                   "weekly":{"usage_percent":2,"resets_at":"2026-10-12T02:00:00+00:00"},"models":{"fable":{"usage_percent":1,"resets_at":null}},
+          "acct2":{"status":"live","plan":"Ultra","label":"Second account","v2":{"short":"A2","rank":1,"status":"ok"},
+                   "weekly":{"usage_percent":93.4,"resets_at":"2026-10-12T02:00:00+00:00"},"models":{"fable":{"usage_percent":1,"resets_at":null}},
                    "observed_at":"2026-10-09T15:40:51.3+00:00"}}}
         """
-        let (owner, accounts) = parseAccounts(Data(state.utf8))
-        assert(owner == "acct2" && accounts.map(\.id) == ["acct2", "acct1"], "got \(accounts.map(\.id))")
-        assert(accounts.allSatisfy { $0.observedAt != nil }, "observed_at failed to decode")
-        assert(accounts[0].windows.map(\.title) == ["Week", "Fable week"], "got \(accounts[0].windows.map(\.title))")
-        assert(accounts.allSatisfy { $0.plan == "Ultra" })
-        assert(accounts[1].isSignedOut && accounts[1].windows.count == 1)
-        assert(accounts[1].windows[0].hasReset(at: reset.addingTimeInterval(60)))
+        let feed = parseAccounts(Data(state.utf8))
+        assert(feed.account == "acct2" && feed.source == "mac-fallback" && feed.accounts.map(\.id) == ["acct2", "acct1"])
+        assert(feed.accounts.allSatisfy { $0.observedAt != nil }, "observed_at failed to decode")
+        assert(feed.accounts[0].windows.map(\.title) == ["Week", "Fable week"], "got \(feed.accounts[0].windows.map(\.title))")
+        assert(feed.accounts[1].isSignedOut)
         assert(parseAccounts(Data("garbage".utf8)).accounts.isEmpty)
 
-        // Title and card from one row; the chosen account is never swapped for another.
+        // Title and card from one row, the state in words. A poller silent for three polls says stale beside the word.
         let at = ISO8601DateFormatter().date(from: "2026-10-09T15:42:00Z")!
-        let labelled = parseAccounts(Data(state.replacingOccurrences(of: "\"acct1\":{", with: "\"acct1\":{\"label\":\"Main account\",")
-            .replacingOccurrences(of: "\"acct2\":{", with: "\"acct2\":{\"label\":\"Second account\",").utf8))
-        let rows = LimitsMonitor(frozen: parsed, accounts: labelled.accounts, account: "acct2")
-        assert(rows.menuBarTitle(at: at) == "2%", "got '\(rows.menuBarTitle(at: at))'")
-        // The fixture's 15:40Z reading is long past 15 minutes on the real clock.
-        assert(rows.selectedAccount?.name == "Second account" && rows.owlAlert, "a stale live row alarms")
-        assert(rows.menuBarTitle(at: at.addingTimeInterval(16 * 60)) == "2% · stale")
-        let main = LimitsMonitor(frozen: [], accounts: labelled.accounts, account: "acct2", menuBarAccount: "acct1")
-        assert(main.menuBarTitle(at: at) == "Signed out", "got '\(main.menuBarTitle(at: at))'")
-        assert(!main.owlAwake && !main.owlAlert, "a signed-out choice dozes, it does not alarm")
-        let gone = LimitsMonitor(frozen: parsed, accounts: labelled.accounts, account: "acct2", menuBarAccount: "acct9")
-        assert(gone.menuBarTitle(at: at) == "Account not found" && gone.owlAlert)
-
-        // Binding: a picked live account shows its own numbers, never the default's.
-        let both = parseAccounts(Data(state.replacingOccurrences(of: "\"removed-needs-reauth\"", with: "\"live\"")
-            .replacingOccurrences(of: "\"observed_at\":\"2026-10-09T15:05:48+00:00\"", with: "\"observed_at\":\"2026-10-09T15:40:51+00:00\"").utf8))
-        let early = reset.addingTimeInterval(-120)
-        let picked1 = LimitsMonitor(frozen: parsed, accounts: both.accounts, account: "acct2", menuBarAccount: "acct1")
-        let picked2 = LimitsMonitor(frozen: parsed, accounts: both.accounts, account: "acct2", menuBarAccount: "acct2")
-        assert(picked1.menuBarTitle(at: early) == "99%", "got '\(picked1.menuBarTitle(at: early))'")
-        assert(picked1.menuBarTitle(at: reset.addingTimeInterval(60)) == "Reset")
-        assert(picked2.menuBarTitle(at: early) == "2%", "got '\(picked2.menuBarTitle(at: early))'")
+        let rows = LimitsMonitor(frozen: feed.accounts.map { var r = $0; r.feedAt = at; return r }, account: "acct2")
+        assert(rows.menuBarTitle(at: at) == "93% dry", "got '\(rows.menuBarTitle(at: at))'")
+        assert(rows.menuBarTitle(at: at.addingTimeInterval(16 * 60)) == "93% dry · stale")
+        assert(rows.owlAlert, "a dry, stale choice alarms")
+        let main = LimitsMonitor(frozen: feed.accounts, account: "acct2", menuBarAccount: "acct1")
+        assert(main.menuBarTitle(at: at) == "Signed out" && !main.owlAwake && !main.owlAlert)
+        let gone = LimitsMonitor(frozen: feed.accounts, account: "acct2", menuBarAccount: "acct9")
+        assert(gone.menuBarAccountID == "acct2" && gone.menuBarTitle(at: at) == "93% dry", "a missing pick follows the first row")
+        assert(LimitsMonitor(frozen: []).menuBarTitle == "Usage …")
 
         // The owl's cue: the picked account's own week, and nothing once it is signed out.
-        assert(picked1.menuBarReading(at: reset.addingTimeInterval(60)) == nil, "a week past its reset is not a reading")
         assert(main.menuBarReading(at: at) == nil)
-        assert(rows.menuBarReading(at: at) == MenuBarReading(account: "acct2", percent: 2, severity: "normal"))
+        assert(rows.menuBarReading(at: at) == MenuBarReading(account: "acct2", percent: 93, severity: "dry"))
         let (calm, warm) = (MenuBarReading(account: "a", percent: 40, severity: "normal"),
-                            MenuBarReading(account: "a", percent: 41, severity: "warning"))
+                            MenuBarReading(account: "a", percent: 71, severity: "low"))
         assert(OwlRepertoire.reaction(from: calm, to: calm) == nil)
         assert(OwlRepertoire.reaction(from: calm, to: warm)?.name == "double take")
-        assert(OwlRepertoire.reaction(from: warm, to: MenuBarReading(account: "a", percent: 42, severity: "warning"))?.name == "notice the number")
+        assert(OwlRepertoire.reaction(from: warm, to: MenuBarReading(account: "a", percent: 72, severity: "low"))?.name == "notice the number")
         assert(OwlRepertoire.reaction(from: warm, to: MenuBarReading(account: "a", percent: 0, severity: "normal"))?.name == "cheer")
         assert(OwlRepertoire.reaction(from: warm, to: MenuBarReading(account: "b", percent: 0, severity: "normal")) == nil,
                "another account's number is not this one's week rolling over")
-
-        // One missed poll is not stale: a cached row 5 minutes old reads fresh, 16 minutes old does not.
-        let cached = parseAccounts(Data(state.replacingOccurrences(of: "\"status\":\"live\"", with: "\"status\":\"cached\"").utf8))
-        let missed = LimitsMonitor(frozen: parsed, accounts: cached.accounts, account: "acct2", menuBarAccount: "acct2")
-        let observed = ISO8601DateFormatter.usage.date(from: "2026-10-09T15:40:51.3+00:00")!
-        assert(missed.selectedAccount?.status == "cached")
-        assert(missed.menuBarTitle(at: observed.addingTimeInterval(5 * 60)) == "2%")
-        assert(missed.menuBarTitle(at: observed.addingTimeInterval(16 * 60)) == "2% · stale")
     }
     #endif
 }
 
 extension ISO8601DateFormatter {
-    // resets_at carries fractional seconds; the default formatter rejects them.
     static let usage: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
