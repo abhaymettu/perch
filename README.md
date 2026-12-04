@@ -57,36 +57,50 @@ The popover follows the system's light or dark appearance on the standard popove
 footer says when the newest reading landed, and the ⋯ menu holds Start at Login, the usage page
 and Quit.
 
-## One account or several
+## Subscriptions
 
-With one account, Perch reads your usage itself (see [Privacy](#privacy)). The first time, macOS
-may ask whether `security` may read `Claude Code-credentials`. Choose **Always Allow**.
+Perch shows every subscription in one feed: a JSON file at `~/.local/state/perch-usage/state.json`
+that a separate poller writes. Perch reads that file and nothing else. It never sees a token and
+makes no network call. It reloads the file whenever it changes.
 
-With several accounts, the cards come from a feed: a JSON file at
-`~/.local/state/perch-usage/state.json` that a separate poller writes, checking each account with
-that account's own Keychain item. Perch never sees those tokens. It reloads the file whenever it
-changes, and switches to the account list once the file holds more than one account. The shape:
+One to three subscriptions get full cards. Four or more get one 34 pt row each, in a list capped at
+360 pt, so the panel fits a 13-inch screen at any count. Click a row to open its card. Rows keep the
+feed's `rank` order.
+
+A window under 70% used is normal. From 70 to 89 it is `low`, with a half ring. At 90 or more it is
+`dry`, with a filled triangle, and `limit` once it is spent. Colour is the third channel, never the
+only one. A policy chip says how the subscription is routed: `DRAIN`, `SPARE` or `HOLD`. A pool with
+no usage window says `active`.
+
+The shape (abridged):
 
 ```json
 {
   "account": "acct2",
+  "source": "hearth",
   "accounts": {
     "acct1": {
-      "label": "Main account",
-      "plan": "Ultra",
-      "status": "live",
-      "observed_at": "2026-11-03T09:40:00Z",
-      "weekly": { "usage_percent": 100, "severity": "normal", "resets_at": "2026-11-06T22:00:00Z" },
-      "models": { "fable": { "usage_percent": 4, "resets_at": "2026-11-06T22:00:00Z" } }
-    },
-    "acct2": { "label": "Second account", "plan": "Ultra", "status": "live", "...": "..." }
+      "label": "Primary", "plan": "ultra", "status": "live",
+      "observed_at": "2026-12-04T15:58:00+00:00",
+      "weekly": { "usage_percent": 10, "resets_at": "2026-12-08T00:00:00+00:00" },
+      "session": { "usage_percent": 24, "resets_at": null },
+      "models": { "fable": { "usage_percent": 38, "resets_at": null } },
+      "v2": {
+        "short": "A1", "rank": 1, "status": "ok", "headline": "main",
+        "pools": [{ "pool": "main", "policy": "drain_first", "policy_why": "spend this one first",
+                    "binding": { "left": 90, "resets_at": "2026-12-08T00:00:00Z" },
+                    "pace": { "need_per_hour": 0.45, "burn_per_hour": 0.4, "verdict": "on" } }]
+      }
+    }
   }
 }
 ```
 
-`account` is the default for the menu bar. `status` is `live`, or `removed-needs-reauth` for an
-account signed out of this Mac. Missing pieces drop out rather than failing the file. Perch
-does not ship the poller; anything that writes this file works.
+`account` is the default for the menu bar. `source` is `mac-fallback` when the poller could not get
+a fresh reading and read this Mac's own logins instead; the footer then says "from this Mac".
+Missing pieces drop out rather than failing the file. Perch does not ship the poller; anything that
+writes this file works. `Perch/Design/Fixtures.swift` holds the feed's golden fixtures
+(`Scripts/fixtures.py`), which the launch check and the screenshots read.
 
 ## No Sleep
 
@@ -201,28 +215,15 @@ Under Reduce Motion nothing moves: the owl goes straight to each state and only 
 in. Idle motion also stops whenever nobody can see the menu bar. `Scripts/owl-clips.sh out` films
 every behaviour from the same code the menu bar runs.
 
-## The iOS widget
-
-`Widget/Perch Usage.js` is a [Scriptable](https://scriptable.app) widget that shows the same
-numbers with the same owl. If Scriptable's iCloud folder exists on the Mac, Perch writes
-`perch-usage.json` into it after each fetch: percentages and reset times only, never the token.
-Copy the script into Scriptable's iCloud Documents folder and add a medium Scriptable widget
-pointing at it.
-
 ## Privacy
 
 | What | How Perch reads it | Where it goes |
 |---|---|---|
-| Usage, the account Claude Code is signed in to | The OAuth token Claude Code keeps in your login Keychain, read with `/usr/bin/security` for each request | `https://api.anthropic.com/api/oauth/usage`, once every 180 seconds |
-| Usage, several accounts | `~/.local/state/perch-usage/state.json` | Nowhere |
-| Your default model name | `~/.claude/settings.json` | Nowhere |
-| Widget copy | Written to Scriptable's iCloud folder, if it exists | Your iCloud Drive |
+| Usage, every subscription | `~/.local/state/perch-usage/state.json` | Nowhere |
 | No Sleep | Read from the power manager (`SleepDisabled` on `IOPMrootDomain`), changed with `/usr/bin/pmset` | Nowhere |
 | Send to | Your `targets.json`; a message is handed to the chosen target's command on stdin | Wherever that command sends it. Perch opens no connection for it |
 
-The usage request is the only network call Perch makes. It runs whether you watch one account
-or several.
-The token is held only for the length of the request and is never written to disk or logged.
+Perch makes no network call and reads no credential.
 
 ## What it costs
 

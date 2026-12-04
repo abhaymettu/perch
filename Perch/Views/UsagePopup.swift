@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// The whole panel: one section per account (or the single signed-in
-/// account's windows), the No Sleep switch, the Send to switch when message
-/// targets are set up, then a footer with freshness and
-/// the app's few settings. Nothing else is scanned or shown.
+/// The whole panel: every subscription in rank order, the No Sleep switch, the
+/// Send to switch when message targets are set up, then a footer with
+/// freshness and the app's few settings. Nothing else is scanned or shown.
 struct UsagePopup: View {
     static let panelWidth: CGFloat = 316
     static let minHeight: CGFloat = 96
@@ -11,6 +10,8 @@ struct UsagePopup: View {
     let monitor: LimitsMonitor
     let noSleep: NoSleep
     let targets: MessageTargets
+    /// The preview harness opens one compact row expanded.
+    var expanded: String?
 
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var height: CGFloat = minHeight
@@ -21,12 +22,10 @@ struct UsagePopup: View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             VStack(spacing: 0) {
                 Group {
-                    if monitor.isMultiAccount {
-                        AccountCards(monitor: monitor, now: context.date)
-                    } else if monitor.headline == nil {
+                    if monitor.accounts.isEmpty {
                         placeholder
                     } else {
-                        UsageStrip(monitor: monitor, now: context.date)
+                        AccountCards(monitor: monitor, now: context.date, expanded: expanded)
                     }
                 }
                 .padding(6)
@@ -86,22 +85,14 @@ struct UsagePopup: View {
 
     static let radius: CGFloat = 12
 
-    /// Never a 0%: until a fetch succeeds there is no number to show.
+    /// Never a 0%: until the poller has written there is no number to show.
     private var placeholder: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if monitor.error != nil {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 11, weight: .medium))
-                    .accessibilityHidden(true)
-            }
-            Text(monitor.error.map { "Usage unavailable. \($0)" } ?? "Reading usage…")
-                .font(.system(size: 12))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .foregroundStyle(monitor.error == nil ? Color.inkMuted : Color.alert)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 16)
+        Text("Reading usage…")
+            .font(.system(size: 12))
+            .foregroundStyle(Color.inkMuted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 16)
     }
 
     private func footer(now: Date) -> some View {
@@ -137,22 +128,19 @@ struct UsagePopup: View {
         .frame(height: 34)
     }
 
-    /// When the newest reading landed. Per-account staleness is said on the
-    /// account itself; this line is the panel's overall heartbeat.
+    /// When the newest reading landed, and where from. Per-subscription
+    /// staleness is said on the row itself; this line is the panel's heartbeat.
     private func freshness(now: Date) -> String {
-        guard monitor.isMultiAccount else {
-            if monitor.isStale { return "Showing cached numbers" }
-            return monitor.headline == nil ? "" : "Updated every 3 min"
-        }
         let newest = monitor.accounts.filter { !$0.isSignedOut }.compactMap(\.observedAt).max()
-        guard let newest else { return "No readings yet" }
+        guard let newest else { return monitor.accounts.isEmpty ? "" : "No readings yet" }
         let minutes = max(0, Int(now.timeIntervalSince(newest)) / 60)
-        return switch minutes {
+        let age = switch minutes {
         case ..<1:    "Updated just now"
         case ..<60:   "Updated \(minutes)m ago"
         case ..<1440: "Updated \(minutes / 60)h ago"
         default:      "Updated \(minutes / 1440)d ago"
         }
+        return monitor.source == "mac-fallback" ? age + " · from this Mac" : age
     }
 }
 

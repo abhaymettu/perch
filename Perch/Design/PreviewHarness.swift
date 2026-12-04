@@ -6,11 +6,11 @@ import SwiftUI
 /// popup, so a design round is one screenshot. No poll, no network.
 struct PreviewScenario {
     let name: String
-    var limits: [UsageLimit] = []
-    var error: String?
-    var stale = false
     var accounts: [AccountUsage] = []
+    var account: String?
     var menuBarAccount: String?
+    var source = "hearth"
+    var expanded: String?
     var noSleep = false
     var sendTo: [String] = []
     var sentTo: SendResult?
@@ -29,74 +29,42 @@ struct PreviewScenario {
 
 extension PreviewScenario {
 
-    static let all: [PreviewScenario] = [withAntigravity, accounts, mainPicked, mainSignedOut, secondStale, normal, unavailable]
+    /// N = 1, 3, 4 (and one row expanded), 7, and hearth offline: the feed's
+    /// golden fixtures as the poller maps them, made current.
+    static let all: [PreviewScenario] = [fixture("N1"), fixture("N3"), fixture("N4", sendTo: ["Phone", "Agent"]),
+                                         n4Expanded, fixture("N7", noSleep: true), offline]
 
-    private static func resets(in hours: Double) -> Date {
-        Date().addingTimeInterval(hours * 3600)
+    static func fixture(_ name: String, noSleep: Bool = false, sendTo: [String] = []) -> PreviewScenario {
+        let feed = LimitsMonitor.fixture(name)
+        return PreviewScenario(name: "N = \(feed.accounts.count)", accounts: feed.accounts, account: feed.account,
+                               noSleep: noSleep, sendTo: sendTo)
     }
 
-    static let normal = PreviewScenario(name: "single account", limits: [
-        UsageLimit(kind: "weekly_all", percent: 37, severity: "normal", resetsAt: resets(in: 70), modelName: nil),
-        UsageLimit(kind: "weekly_scoped", percent: 6, severity: "normal", resetsAt: resets(in: 70), modelName: "Fable"),
-    ])
+    /// A two-pool subscription opened in place, with the menu bar on it.
+    static var n4Expanded: PreviewScenario {
+        var scenario = fixture("N4")
+        let open = scenario.accounts.first { $0.pools.count > 1 }?.id
+        scenario = PreviewScenario(name: "N = 4, row open", accounts: scenario.accounts, account: scenario.account,
+                                   menuBarAccount: open, expanded: open)
+        return scenario
+    }
 
-    /// The 2026-11-02 shape: both accounts on Ultra, no session window, the
-    /// Main account's week spent until Thursday, the Second account the default.
-    private static func pair(second: AccountUsage = second, main: AccountUsage = main) -> [AccountUsage] { [second, main] }
+    /// hearth's reading went stale: the poller fell back to this Mac.
+    static var offline: PreviewScenario {
+        let feed = LimitsMonitor.fixture("stale")
+        return PreviewScenario(name: "hearth offline", accounts: feed.accounts, account: feed.account, source: "mac-fallback")
+    }
 
-    private static let second = AccountUsage(id: "acct2", label: "Second account", email: "second@example.com",
-                                             plan: "Ultra", status: "live", reason: nil, windows: [
-        UsageLimit(kind: "weekly_all", percent: 65, severity: "normal", resetsAt: resets(in: 116.5), modelName: nil),
-        UsageLimit(kind: "weekly_scoped", percent: 6, severity: "normal", resetsAt: resets(in: 116.5), modelName: "Fable"),
-    ], observedAt: Date().addingTimeInterval(-90))
-
-    private static let main = AccountUsage(id: "acct1", label: "Main account", email: "you@example.com",
-                                           plan: "Ultra", status: "live", reason: nil, windows: [
-        UsageLimit(kind: "weekly_all", percent: 100, severity: "normal", resetsAt: resets(in: 89.4), modelName: nil),
-        UsageLimit(kind: "weekly_scoped", percent: 4, severity: "normal", resetsAt: resets(in: 89.4), modelName: "Fable"),
-    ], observedAt: Date().addingTimeInterval(-90))
-
-    /// Signed out on this Mac: collapses to its header.
-    private static let mainSignedOutRow = AccountUsage(id: "acct1", label: "Main account", email: "you@example.com",
-                                                       plan: "Ultra", status: "removed-needs-reauth",
-                                                       reason: "Signed out of this Mac; not restored", windows: [
-        UsageLimit(kind: "weekly_all", percent: 99, severity: "normal", resetsAt: resets(in: 7), modelName: nil),
-    ], observedAt: Date().addingTimeInterval(-55 * 60))
-
-    private static let antigravity = AccountUsage(
-        id: "antigravity", label: "Antigravity", email: nil, plan: "AI Ultra", status: "live", reason: nil,
-        windows: [
-            UsageLimit(kind: "weekly_all", percent: 2, severity: "normal", resetsAt: resets(in: 167.5), modelName: nil),
-            UsageLimit(kind: "session", percent: 3, severity: "normal", resetsAt: resets(in: 4.7), modelName: nil, customTitle: "5-hour"),
-        ],
-        observedAt: Date().addingTimeInterval(-90),
-        provider: "antigravity"
-    )
-
-    static let withAntigravity = PreviewScenario(name: "with antigravity", accounts: [second, main, antigravity])
-
-    static let accounts = PreviewScenario(name: "accounts", accounts: pair())
-
-    static let mainPicked = PreviewScenario(name: "main picked", accounts: pair(), menuBarAccount: "acct1",
-                                            noSleep: true, sendTo: ["Phone", "Agent"])
-
-    static let mainSignedOut = PreviewScenario(name: "main signed out", accounts: pair(main: mainSignedOutRow),
-                                               menuBarAccount: "acct2", sendTo: ["Phone", "Agent"],
-                                               sentTo: SendResult(target: "Agent", ok: false,
-                                                                  detail: "thread not found", at: Date()))
-
-    /// The poller missed three polls while the Second account ran hot.
-    static let secondStale = PreviewScenario(name: "second stale", accounts: pair(second: AccountUsage(
-        id: "acct2", label: "Second account", email: "second@example.com", plan: "Ultra", status: "live", reason: nil, windows: [
-            UsageLimit(kind: "weekly_all", percent: 84, severity: "warning", resetsAt: resets(in: 34), modelName: nil),
-            UsageLimit(kind: "weekly_scoped", percent: 22, severity: "normal", resetsAt: resets(in: 34), modelName: "Fable"),
-        ], observedAt: Date().addingTimeInterval(-22 * 60))))
-
-    static let unavailable = PreviewScenario(name: "unavailable", error: "Signed out, run /login")
+    /// The README hero: today's four subscriptions; `hot` puts the menu bar on the fullest one.
+    static func hero(hot: Bool) -> PreviewScenario {
+        let feed = LimitsMonitor.fixture("N4")
+        let fullest = feed.accounts.max { ($0.week?.percent ?? -1) < ($1.week?.percent ?? -1) }?.id
+        return PreviewScenario(name: "hero", accounts: feed.accounts, account: feed.account,
+                               menuBarAccount: hot ? fullest : nil, sendTo: ["Phone", "Agent"])
+    }
 
     var monitor: LimitsMonitor {
-        LimitsMonitor(frozen: limits, error: error, stale: stale, accounts: accounts,
-                      account: accounts.isEmpty ? nil : "acct2", menuBarAccount: menuBarAccount)
+        LimitsMonitor(frozen: accounts, account: account, menuBarAccount: menuBarAccount, source: source)
     }
 }
 
@@ -152,7 +120,7 @@ enum PreviewHarness {
         let gap: CGFloat = 26
         let scenarios = PreviewScenario.all
         let width = (UsagePopup.panelWidth + gap) * CGFloat(scenarios.count) + gap
-        let height: CGFloat = 530
+        let height: CGFloat = 690
 
         let content = HStack(alignment: .top, spacing: gap) {
                 ForEach(scenarios, id: \.name) { scenario in
@@ -160,7 +128,8 @@ enum PreviewHarness {
                     VStack(spacing: 7) {
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: true)
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: false)
-                        UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: scenario.noSleep), targets: scenario.targets)
+                        UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: scenario.noSleep), targets: scenario.targets,
+                                   expanded: scenario.expanded)
                             .fixedSize(horizontal: false, vertical: true)
                         Text(scenario.name.uppercased())
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))
@@ -206,10 +175,9 @@ enum PreviewHarness {
     /// wallpaper, so no real account, email or number is in it.
     /// `PERCH_HERO=hot` stages a spent week on the menu bar account instead.
     @MainActor private static func presentHero() {
-        let monitor = (ProcessInfo.processInfo.environment["PERCH_HERO"] == "hot"
-            ? PreviewScenario.mainPicked : PreviewScenario.accounts).monitor
+        let monitor = PreviewScenario.hero(hot: ProcessInfo.processInfo.environment["PERCH_HERO"] == "hot").monitor
         let dark = !isLight
-        let size = CGSize(width: 520, height: 430)
+        let size = CGSize(width: 520, height: 560)
         // The real popover opens at the status item's left edge.
         let panelLeading: CGFloat = 112
 

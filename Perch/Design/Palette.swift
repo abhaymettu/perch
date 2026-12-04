@@ -40,6 +40,16 @@ extension Color {
     static let meterTrack = adaptiveAlpha("meterTrack", light: (0x000000, 0.09), dark: (0xFFFFFF, 0.12))
     static let meterFill = adaptive("meterFill", light: 0x3A3D44, dark: 0xE6E7EA)
 
+    // Subscription states (lightness-distinct Okabe-Ito steps in both modes). Each state also
+    // carries a word and a glyph, so colour is only the third channel.
+    static let sevNormal = adaptive("sevNormal", light: 0x3A3D44, dark: 0xB8BDC6)
+    static let sevLow = adaptive("sevLow", light: 0xB87300, dark: 0xF0E442)
+    static let sevDry = adaptive("sevDry", light: 0x9E3A00, dark: 0xD55E00)
+    /// The 1 pt outline a dry meter carries in dark mode, where vermillion sits close to the track.
+    static let sevDryOutline = adaptiveAlpha("sevDryOutline", light: (0x000000, 0), dark: (0xF4F4F6, 0.85))
+    /// The menu-bar mark: Okabe-Ito blue, sky blue in dark.
+    static let markAccent = adaptive("markAccent", light: 0x0072B2, dark: 0x56B4E9)
+
     private static func adaptive(_ name: String, light: UInt32, dark: UInt32) -> Color {
         adaptiveAlpha(name, light: (light, 1), dark: (dark, 1))
     }
@@ -80,22 +90,26 @@ struct PerchHairline: View {
 /// A full-width row that reads as one target: a soft fill on hover, a firmer
 /// one while pressed, both instant on the way in and quick on the way out.
 struct PanelRowButtonStyle: ButtonStyle {
+    /// 6 pt above and below, for the 34 pt subscription rows.
+    var compact = false
+
     func makeBody(configuration: Configuration) -> some View {
-        PanelRowBody(label: configuration.label, isPressed: configuration.isPressed)
+        PanelRowBody(label: configuration.label, isPressed: configuration.isPressed, compact: compact)
     }
 }
 
 private struct PanelRowBody<Label: View>: View {
     let label: Label
     let isPressed: Bool
+    var compact = false
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         label
             .padding(.horizontal, 10)
-            .padding(.top, 10)
-            .padding(.bottom, 11)
+            .padding(.top, compact ? 6 : 10)
+            .padding(.bottom, compact ? 6 : 11)
             .background {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(isPressed ? Color.rowPress : (hovered ? Color.rowHover : .clear))
