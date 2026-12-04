@@ -1,6 +1,6 @@
 {
   "title": "Perch",
-  "gist": "An owl in the Mac menu bar that shows how much of your Claude week is gone, for every account you use, and when each one resets.",
+  "gist": "Which of your Claude accounts still has room this week? An owl in the Mac menu bar shows the week used for every account you have, and when each one resets.",
   "summary": "See each Claude account's week used and its reset time from the menu bar, instead of opening the usage page.",
   "repo": "https://github.com/abhaymettu/perch",
   "install": "brew install --cask abhaymettu/tap/perch",
@@ -29,11 +29,11 @@
   "baseline_note": "Measured for 2.0 on an M4 Pro, macOS 26, about 1,170 processes, one two-minute run each with the popover closed.",
   "site": {
     "eyebrow": "macOS menu bar app · MIT",
-    "blurb": "I run two Claude accounts and kept opening the usage page to see which one still had room this week. Perch puts that number next to the clock, and a click on the owl shows each account's plan, the week used and when it resets. It uses 0.18% of one core with the owl still. The usage figures come from an undocumented endpoint that can change.",
+    "blurb": "Which of your Claude accounts still has room this week? Perch is a Mac menu bar owl that shows each account's week used and its reset time. It uses 0.18% of one core with the owl still, and its usage figures come from an undocumented endpoint that can change.",
     "line": "Your Claude week, per account, in the menu bar",
     "number": "0.18%",
     "key": "CPU, owl still, counting what Perch spawns",
-    "description": "An owl in the Mac menu bar that shows how much of your Claude week is gone, for every account you use, and when each one resets.",
+    "description": "Which of your Claude accounts still has room this week? An owl in the Mac menu bar shows how much of the week is gone for each account and when it resets. With the owl still it uses 0.18% of one core and 23 MB.",
     "result": "One section per account with its plan, the week's percent used, the reset countdown and the Fable week, plus the picked account's percent beside the owl. With the popover closed it uses 0.18% of one core and 23 MB with the owl still, and 2.1% with the owl idling.",
     "catch": "The usage figures come from an undocumented Anthropic endpoint that can change, several accounts need a poller Perch does not include, and the app is not notarized, so a downloaded copy needs the quarantine flag cleared.",
     "method": "Every number comes from Scripts/bench.py, which builds its own Release copy under a separate bundle id and runs it with the popover closed. Measured for 2.0 on an M4 Pro, macOS 26, about 1,170 processes, one two-minute run each.",

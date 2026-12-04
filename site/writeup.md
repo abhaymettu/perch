@@ -1,19 +1,23 @@
 # Perch: how much of my Claude week is left, on every account
 
-Perch is free and MIT licensed, and it installs from a DMG or with
-`brew install --cask abhaymettu/tap/perch`.
+Which of your Claude accounts still has room this week? Perch is an owl in the Mac menu bar that answers
+without opening the usage page. Next to the clock it shows the week's percent used for one account, and a click on
+the owl shows every account, its plan, how much of the week is used and when it resets.
+
+With the popover closed it uses 0.18% of one core and 23 MB with the owl still. Perch is free and MIT licensed, and
+it installs from a DMG or with `brew install --cask abhaymettu/tap/perch`. It reads usage from an undocumented
+Anthropic endpoint that can change.
 
 ## Why it exists
 
-I run two Claude accounts and kept opening the usage page to see which one still had room this
-week. Perch puts that number next to the clock. Click the owl and you get every account, its plan,
-how much of the week is used and when it resets.
+I run two Claude accounts and kept opening the usage page to see which one still had room this week. Perch puts that
+number where I already look.
 
 Perch 1.3 did a lot more. It listed Claude Code sessions, dev servers, LaunchAgents, cron jobs and
 simulators in one big panel. In 2.0 I cut all of that and kept the one thing I opened it for. The
 old panel is still on the [v1.3 tag](https://github.com/abhaymettu/perch/tree/v1.3).
 
-## What it shows
+## What the popover shows
 
 Each account gets one section: the name with its plan beside it in small grey type, the share of
 the week already used, and the time until the week resets. The Fable week sits on one quiet line
@@ -27,7 +31,7 @@ said in words, never by colour alone. A spent week reads "limit reached" in ambe
 than 15 minutes says "Stale" with its age, and a signed-out account collapses to one line that says
 so.
 
-## One account or several
+## Where the numbers come from
 
 With one account, Perch reads your usage itself. It takes the OAuth token Claude Code keeps in your
 login Keychain, holds it only for the request, and asks Anthropic's usage endpoint once every 180
@@ -56,7 +60,7 @@ brew install --cask abhaymettu/tap/perch
 
 It needs macOS 14 or later and runs on Apple silicon and Intel.
 
-## What it costs
+## What it costs to run
 
 A menu bar app runs all day, so its own cost matters more than any feature. `Scripts/bench.py`
 builds a Release copy under its own bundle id, runs it with the popover closed and reports CPU,
