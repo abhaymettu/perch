@@ -33,7 +33,8 @@ struct UsagePopup: View {
                         AccountCards(monitor: monitor, now: context.date)
                     }
                 }
-                .padding(6)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
 
                 if noSleep.isOn != nil {
                     PerchHairline()
@@ -109,7 +110,10 @@ struct UsagePopup: View {
     @MainActor static func layoutCheck() {
         for name in ["N1", "N2", "N3", "N4", "N6", "N7", "N9", "ag-dry", "stale"] {
             let feed = LimitsMonitor.fixture(name)
-            let monitor = LimitsMonitor(frozen: feed.accounts, account: feed.account)
+            // Every subscription carries enough lanes to wrap its footline to the two lines it may take.
+            let lanes = (1...8).map { "lane-name-\($0)-long" }
+            let accounts = feed.accounts.map { var a = $0; a.laneNames = lanes; return a }
+            let monitor = LimitsMonitor(frozen: accounts, account: feed.account)
             let popup = UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: false), lamp: Lamp(frozen: .off),
                                    targets: MessageTargets(frozen: [MessageTarget(name: "A", command: ["/usr/bin/true"]),
                                                                     MessageTarget(name: "B", command: ["/usr/bin/true"])],

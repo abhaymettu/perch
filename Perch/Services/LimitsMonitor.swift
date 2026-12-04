@@ -177,18 +177,33 @@ struct AccountUsage: Identifiable, Equatable {
     /// whose pools carry no windows, takes the subscription's own.
     var poolRows: [PoolRow] {
         if isUnmetered || isSignedOut { return [] }
-        let windowed = pools.filter { !$0.windows.isEmpty }
-        if windowed.isEmpty {
-            let pool = headlinePool
-            return [PoolRow(id: pool?.id ?? "main", chip: pool?.chip, fiveHour: window("session"), week: week,
-                            fable: windows.first { $0.modelName != nil }, paceBurn: pool?.pace?.burn, observedAt: observedAt)]
+        let now = Date()
+        func fable(_ windows: [UsageLimit]) -> UsageLimit? { windows.first { $0.modelName == "Fable" } }
+        func liveWeek(_ windows: [UsageLimit]) -> UsageLimit? {
+            windows.filter { $0.kind == "weekly_all" }
+                .max { ($0.hasReset(at: now) ? 0 : 1, $0.percent) < ($1.hasReset(at: now) ? 0 : 1, $1.percent) }
         }
-        return windowed.map { pool in
-            PoolRow(id: pool.id, chip: pool.chip,
-                    fiveHour: pool.windows.first { $0.kind == "session" },
-                    week: pool.windows.filter { $0.kind == "weekly_all" }.max { $0.percent < $1.percent },
-                    fable: pool.windows.first { $0.modelName != nil },
-                    paceBurn: pool.pace?.burn, observedAt: observedAt)
+        let anyWindowed = pools.contains { !$0.windows.isEmpty }
+        if pools.isEmpty {
+            return [PoolRow(id: "main", chip: nil, fiveHour: window("session"), week: week, fable: fable(windows), observedAt: observedAt)]
+        }
+        // Every pool gets its row. A pool with its own windows uses them; the headline of a row
+        // whose pools carry none (the Mac fallback) takes the subscription's own; any other pool
+        // shows its binding figure in the week column, as 2.4's pool line did.
+        return pools.map { pool in
+            if !pool.windows.isEmpty {
+                return PoolRow(id: pool.id, chip: pool.chip, fiveHour: pool.windows.first { $0.kind == "session" },
+                               week: liveWeek(pool.windows), fable: fable(pool.windows), observedAt: observedAt)
+            }
+            if !anyWindowed && pool.id == headlinePool?.id {
+                return PoolRow(id: pool.id, chip: pool.chip, fiveHour: window("session"), week: week, fable: fable(windows),
+                               observedAt: observedAt)
+            }
+            let binding = pool.left.map { left in
+                UsageLimit(kind: "weekly_all", percent: min(100, max(0, Int((100 - left).rounded()))), resetsAt: pool.resetsAt,
+                           modelName: nil, exact: 100 - left)
+            }
+            return PoolRow(id: pool.id, chip: pool.chip, fiveHour: nil, week: binding, fable: nil, observedAt: observedAt)
         }
     }
 
@@ -244,21 +259,16 @@ struct PoolRow: Identifiable, Equatable {
     let fiveHour: UsageLimit?
     let week: UsageLimit?
     let fable: UsageLimit?
-    let paceBurn: Double?
     let observedAt: Date?
 
-    /// The week's burn, else the pool's measured pace.
-    var burn: Double? { week?.burn ?? paceBurn }
+    /// The week's own burn. A pool's pace is measured on its binding window, which may be the
+    /// 5-hour one, so it never stands in for the week's.
+    var burn: Double? { week?.burn }
 
     var hasFigures: Bool { fiveHour != nil || week != nil || fable != nil }
 
     func dry(at now: Date) -> Dry {
-        var windows = [fiveHour, week, fable].compactMap { $0 }
-        // A week without its own burn spends at the pool's pace.
-        if let i = windows.firstIndex(where: { $0.kind == "weekly_all" && $0.burn == nil }), let paceBurn {
-            windows[i].burn = paceBurn
-        }
-        return Dry.of(windows, observedAt: observedAt, at: now)
+        Dry.of([fiveHour, week, fable].compactMap { $0 }, observedAt: observedAt, at: now)
     }
 }
 
@@ -410,7 +420,7 @@ final class LimitsMonitor {
 
         // hearth's names first; a count alone when only that came through; else this Mac's manifest.
         func laneNames(_ entry: [String: Any]) -> [String] {
-            if let names = entry["hearth_lane_names"] as? [String] { return names }
+            if let names = entry["hearth_lane_names"] as? [String], !names.isEmpty { return names }
             if ((entry["hearth_lanes"] as? NSNumber)?.intValue ?? 0) > 0 { return [] }
             return entry["lanes"] as? [String] ?? []
         }
@@ -484,6 +494,32 @@ final class LimitsMonitor {
             assert(feed.accounts.allSatisfy { $0.short.count == 2 && !$0.pools.isEmpty }, "\(name): badge or pools missing")
             assert(feed.source != "mac-fallback" && feed.accounts.filter { $0.fleetStatus == "ok" }.allSatisfy { !$0.isStale(at: Date()) },
                    "\(name): a fresh row reads stale")
+        }
+
+        // The table: every pool is a row, whatever carries windows; Fable by name; dry in from the burn.
+        do {
+            var ag = fixture("N4").accounts.first { $0.pools.count > 1 }!
+            assert(ag.poolRows.count == ag.pools.count, "a row per pool")
+            ag.pools[1].windows = []
+            let rows = ag.poolRows
+            assert(rows.count == 2 && rows[1].week?.percent == ag.pools[1].used, "a windowless pool keeps its row and its figure")
+            let t0 = Date()
+            let week = UsageLimit(kind: "weekly_all", percent: 95, resetsAt: t0.addingTimeInterval(26 * 3600), modelName: nil,
+                                  exact: 95, burn: 1.0)
+            if case let .at(date, window, _) = Dry.of([week], observedAt: t0, at: t0) {
+                assert(abs(date.timeIntervalSince(t0) - 5 * 3600) < 1 && window == "Week", "5 left at 1%/h is 5h")
+            } else { assertionFailure("95% at 1%/h dries before a 26h reset") }
+            let lasting = UsageLimit(kind: "weekly_all", percent: 95, resetsAt: t0.addingTimeInterval(3 * 3600), modelName: nil,
+                                     exact: 95, burn: 1.0)
+            assert(Dry.of([lasting], observedAt: t0, at: t0) == .lasts, "a reset before the dry date lasts")
+            let spent = UsageLimit(kind: "weekly_all", percent: 100, resetsAt: t0.addingTimeInterval(3 * 3600), modelName: nil,
+                                   exact: 100, burn: 1.0)
+            assert(Dry.of([lasting, spent], observedAt: t0, at: t0) == .spent(window: "Week"), "spent beats lasting")
+            var idle = week; idle.burn = 0
+            assert(Dry.of([idle], observedAt: t0, at: t0) == .idle && Dry.of([], observedAt: t0, at: t0) == .unknown)
+            let unmeasured = UsageLimit(kind: "weekly_scoped", percent: 95, resetsAt: nil, modelName: "Fable", exact: 95)
+            assert(Dry.of([lasting, unmeasured], observedAt: t0, at: t0) == .unknown, "a window without burn never lasts")
+            assert(Dry.duration(4 * 3600 + 35 * 60) == "4h 35m" && Dry.duration(20) == "now" && Dry.duration(26 * 3600) == "1d 2h")
         }
 
         // An unmetered pool says Active, never "Usage unavailable" or a percent.

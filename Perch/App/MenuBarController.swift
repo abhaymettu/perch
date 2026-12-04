@@ -394,18 +394,25 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
 #if DEBUG
 /// `PERCH_PROBE=switch` with `PERCH_FIXTURE=N4`: the real app, its status item hidden and its panel
-/// off screen, presses every subscription row through accessibility the way a click would, and checks
+/// off screen, clicks every subscription row with mouse events at its published frame, and checks
 /// the menu bar title follows. Prints one line per press and exits 0 only when every press switched.
 extension MenuBarController {
     @MainActor
     func runSwitchProbe() {
+        guard Bundle.main.bundleIdentifier != "com.abhaymettu.perch" else {
+            print("PROBE FAIL refuses the shipping bundle id: it rewrites the menu bar choice")
+            exit(2)
+        }
         statusItem.isVisible = false
         UserDefaults.standard.removeObject(forKey: "menuBarAccount")
         NotificationCenter.default.post(name: .perchPanelWillOpen, object: nil)
         syncPanelHeight(animated: false)
         panel.setFrameTopLeftPoint(NSPoint(x: -4000, y: 2000))
         panel.orderFrontRegardless()
-        let rows = usage.accounts.filter { !$0.isSignedOut }
+        // The row already in the menu bar is pressed last: every press has to move the menu bar.
+        let all = usage.accounts.filter { !$0.isSignedOut }
+        let current = usage.menuBarAccountID
+        let rows = all.filter { $0.id != current } + all.filter { $0.id == current }
         var failures = 0
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
             let all = Self.probeElements(panel.contentView)
@@ -437,7 +444,8 @@ extension MenuBarController {
                 let now = usage.menuBarAccountID
                 // The row sits whole inside the panel: seen and clicked without a scroll.
                 let inside = region.map { panel.contentView?.bounds.contains($0.rect.insetBy(dx: 1, dy: 1)) ?? false } ?? false
-                let ok = inside && now == row.id && (shownTitle ?? "") == usage.menuBarTitle
+                let moved = before != now || rows.count == 1
+                let ok = inside && moved && now == row.id && (shownTitle ?? "") == usage.menuBarTitle
                 if !ok { failures += 1 }
                 print("PROBE press \(row.id) found=\(target) pressed=\(pressed) menuBar \(before ?? "nil") -> \(now ?? "nil") title=\(shownTitle ?? "nil") \(ok ? "ok" : "NOT SWITCHED")")
                 fflush(stdout)

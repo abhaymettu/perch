@@ -18,7 +18,10 @@ struct AccountCards: View {
                     PerchHairline().padding(.horizontal, Column.inset).opacity(0.7)
                 }
                 Button { monitor.chooseMenuBarAccount(account.id) } label: {
-                    SubscriptionBlock(account: account, drivesMenuBar: drives, now: now)
+                    // Up to five subscriptions, lane names wrap to two lines; past that one line each,
+                    // count first, so nine still fit without a scroll.
+                    SubscriptionBlock(account: account, drivesMenuBar: drives, now: now,
+                                      footLines: monitor.accounts.count > 5 ? 1 : 2)
                 }
                 .buttonStyle(PanelRowButtonStyle(id: "account.\(account.id)", group: "accounts", lens: 10, compact: true))
                 .accessibilityAddTraits(drives ? .isSelected : [])
@@ -55,8 +58,8 @@ private struct TableHeader: View {
             label("Dry in", Column.dry, .trailing)
         }
         .padding(.horizontal, Column.inset)
-        .padding(.top, 4)
-        .padding(.bottom, 2)
+        .padding(.top, 2)
+        .padding(.bottom, 1)
         .accessibilityHidden(true)
     }
 
@@ -103,11 +106,12 @@ private struct SubscriptionBlock: View {
     let account: AccountUsage
     let drivesMenuBar: Bool
     let now: Date
+    var footLines = 2
 
     var body: some View {
         let rows = account.poolRows
         let muted = account.status != "live" && !account.isUnmetered
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             if rows.count > 1 {
                 // A subscription with several pools: its name once, then each pool as an equal row.
                 HStack(spacing: 6) {
@@ -144,7 +148,7 @@ private struct SubscriptionBlock: View {
             Text(footline)
                 .font(.system(size: 10.5))
                 .foregroundStyle(Color.inkMuted)
-                .lineLimit(2)
+                .lineLimit(footLines)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 15)
         }
@@ -198,6 +202,7 @@ private struct SubscriptionBlock: View {
     private var footline: String {
         var parts: [String] = []
         if drivesMenuBar { parts.append("in menu bar") }
+        if RowState.of(account, at: now)?.stale == true { parts.append("read \(age) ago") }
         if let pool = account.headlinePool, pool.chip != nil, let until = pool.until, until > now {
             parts.append("\(pool.chip!.lowercased()) until \(Self.until.string(from: until))")
         }
@@ -218,12 +223,16 @@ private struct SubscriptionBlock: View {
     private var accessibilityValue: String {
         var parts: [String] = []
         if let state = RowState.of(account, at: now) { parts.append(state.alsoStale ? "\(state.word), stale" : state.word) }
+        if let chip = account.headlinePool?.chip { parts.append(chip.lowercased()) }
+        if let reason = account.reason, !account.poolRows.contains(where: \.hasFigures) { parts.append(reason) }
         if account.isUnmetered { parts.append("active, no usage window") }
         for row in account.poolRows where row.hasFigures {
             let name = account.poolRows.count > 1 ? "\(row.id): " : ""
             let windows = [row.fiveHour, row.week, row.fable].compactMap { $0 }
-                .map { "\($0.title) \($0.hasReset(at: now) ? "reset" : "\($0.percent) percent")" }
-            parts.append(name + windows.joined(separator: ", ") + ", " + row.dry(at: now).spoken)
+                .map { "\($0.title) \($0.hasReset(at: now) ? "reset" : "\($0.percent) percent" + ($0.exactReset.map { ", \($0.lowercased())" } ?? ""))" }
+            let burn = row.burn.map { String(format: ", burn %.1f percent per hour", $0) } ?? ""
+            let chip = account.poolRows.count > 1 ? row.chip.map { ", \($0.lowercased())" } ?? "" : ""
+            parts.append(name + windows.joined(separator: ", ") + burn + ", " + row.dry(at: now).spoken + chip)
         }
         parts.append(footline)
         return parts.joined(separator: "; ")
@@ -246,12 +255,12 @@ private struct StateWord: View {
             Image(systemName: state.symbol)
                 .font(.system(size: 8.5, weight: .semibold))
                 .foregroundStyle(state.color)
-            Text(state.word == "stale" ? "stale \(age)" : state.alsoStale ? "\(state.word) · stale \(age)" : state.word)
+            Text(state.alsoStale ? "\(state.word) · stale" : state.word)
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(Color.ink)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .fixedSize()
     }
 }
 
@@ -268,11 +277,12 @@ private struct Figures: View {
             WindowCell(limit: row.fiveHour, now: now, muted: muted, width: Column.fiveHour, idleWord: "idle")
             WindowCell(limit: row.week, now: now, muted: muted, width: Column.week, idleWord: "n/a")
             WindowCell(limit: row.fable, now: now, muted: muted, width: Column.fable, idleWord: "n/a")
-            Text(row.burn.map { String(format: "%.1f%%/h", $0) } ?? "n/a")
+            Text(row.burn.map { String(format: $0 >= 10 ? "%.0f%%/h" : "%.1f%%/h", $0) } ?? "n/a")
                 .font(.system(size: 11))
                 .monospacedDigit()
                 .foregroundStyle(row.burn == nil ? Color.inkFaint : Color.ink)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .frame(width: Column.burn, alignment: .trailing)
             DryCell(dry: dry, muted: muted)
                 .frame(width: Column.dry, alignment: .trailing)
@@ -299,7 +309,7 @@ private struct WindowCell: View {
                         .monospacedDigit()
                         .foregroundStyle(muted ? Color.inkMuted : Color.ink)
                     if let symbol = severity?.symbol {
-                        Image(systemName: limit.percent >= 100 ? "square.fill" : symbol)
+                        Image(systemName: (limit.exact ?? Double(limit.percent)) >= 100 ? "square.fill" : symbol)
                             .font(.system(size: 8, weight: .semibold))
                             .foregroundStyle(severity?.color ?? Color.inkMuted)
                     }
@@ -309,7 +319,7 @@ private struct WindowCell: View {
                         .foregroundStyle(Color.inkFaint)
                 }
             }
-            .frame(height: 14)
+            .frame(height: 13)
             // A window the pool does not have draws no track: nothing to fill.
             UsageMeter(fraction: passed ? 0 : Double(limit?.percent ?? 0) / 100, severity: severity, height: 4)
                 .frame(width: width - 6)
@@ -497,6 +507,7 @@ enum Dry: Equatable {
     static func duration(_ seconds: TimeInterval) -> String {
         let minutes = max(0, Int(seconds.rounded()) / 60)
         switch minutes {
+        case ..<1:    return "now"
         case ..<60:   return "\(minutes)m"
         case ..<1440: return minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes / 60)h \(minutes % 60)m"
         default:      return minutes % 1440 / 60 == 0 ? "\(minutes / 1440)d" : "\(minutes / 1440)d \(minutes % 1440 / 60)h"
@@ -517,9 +528,9 @@ enum Dry: Equatable {
             return (max(date, now), w.title)
         }
         if let first = drying.min(by: { $0.0 < $1.0 }) { return .at(first.0, window: first.1, from: now) }
-        if open.contains(where: { ($0.burn ?? 0) > 0 }) { return .lasts }
-        if open.contains(where: { $0.burn != nil }) { return .idle }
-        return .unknown
+        // "lasts" and "no burn" are claims about every window shown: one without a burn reading makes it unknown.
+        if open.isEmpty || open.contains(where: { $0.burn == nil }) { return .unknown }
+        return open.contains { ($0.burn ?? 0) > 0 } ? .lasts : .idle
     }
 }
 
@@ -531,17 +542,22 @@ extension UsageLimit {
     func resetClock(from now: Date) -> String? {
         guard let resetsAt else { return nil }
         let calendar = Calendar.current
-        let minutes = calendar.component(.minute, from: resetsAt)
-        let time = minutes == 0 ? "h a" : "h:mm a"
-        let formatter = DateFormatter()
+        let onHour = calendar.component(.minute, from: resetsAt) == 0
+        let formatter: DateFormatter
         if calendar.isDate(resetsAt, inSameDayAs: now) {
-            formatter.dateFormat = time
+            formatter = onHour ? Self.clock[0] : Self.clock[1]
         } else if resetsAt.timeIntervalSince(now) < 6 * 86400 {
-            formatter.dateFormat = "EEE " + time
+            formatter = onHour ? Self.clock[2] : Self.clock[3]
         } else {
-            formatter.dateFormat = "MMM d"
+            formatter = Self.clock[4]
         }
         return formatter.string(from: resetsAt)
+    }
+
+    private static let clock: [DateFormatter] = ["h a", "h:mm a", "EEE h a", "EEE h:mm a", "MMM d"].map { format in
+        let formatter = DateFormatter()
+        formatter.dateFormat = format
+        return formatter
     }
 
     static let exactFormat: DateFormatter = {
