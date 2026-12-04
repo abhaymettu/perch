@@ -96,6 +96,8 @@ struct Pool: Identifiable, Equatable {
     let left: Double?
     let resetsAt: Date?
     let pace: Pace?
+    /// Every window of the pool (its 5-hour and its week), not only the binding one.
+    var windows: [UsageLimit] = []
 
     var used: Int? { left.map { min(100, max(0, Int((100 - $0).rounded()))) } }
 
@@ -171,12 +173,14 @@ struct AccountUsage: Identifiable, Equatable {
 
     var week: UsageLimit? { window("weekly_all") }
 
-    /// The worst of the week and every other pool: what the row's word and glyph say.
-    func severity(at now: Date) -> Severity {
-        let used = ([week].compactMap { $0 }.filter { !$0.hasReset(at: now) }.map(\.percent)
-                    + otherPools.compactMap(\.used)).max() ?? 0
-        return Severity(used: used)
+    /// The worst of the week (unless it has reset) and every other pool: the one
+    /// figure the row's word and its glyph both come from.
+    func worstUsed(at now: Date) -> Int {
+        ([week].compactMap { $0 }.filter { !$0.hasReset(at: now) }.map(\.percent)
+         + otherPools.compactMap(\.used)).max() ?? 0
     }
+
+    func severity(at now: Date) -> Severity { Severity(used: worstUsed(at: now)) }
 
     /// Three missed polls.
     static let staleAfter: TimeInterval = 15 * 60
@@ -339,7 +343,13 @@ final class LimitsMonitor {
                             why: p["policy_why"] as? String, until: when(p["policy_until"]),
                             left: number(binding?["left"]), resetsAt: when(binding?["resets_at"]),
                             pace: pace.map { Pace(need: number($0["need_per_hour"]), burn: number($0["burn_per_hour"]),
-                                                  verdict: $0["verdict"] as? String) })
+                                                  verdict: $0["verdict"] as? String) },
+                            windows: (p["windows"] as? [[String: Any]] ?? []).compactMap { w in
+                                guard let left = number(w["left"]), !((w["id"] as? String) ?? "").hasPrefix("model:") else { return nil }
+                                return UsageLimit(kind: w["kind"] as? String == "5h" ? "session" : "weekly_all",
+                                                  percent: min(max(Int((100 - left).rounded()), 0), 100),
+                                                  resetsAt: when(w["resets_at"]), modelName: nil)
+                            })
             }
             return AccountUsage(
                 id: id,
@@ -398,6 +408,15 @@ final class LimitsMonitor {
         // A two-pool row: the headline pool's week leads, the other pool rides along with its own policy.
         let twoPool = today.accounts.first { $0.pools.count > 1 }!
         assert(twoPool.otherPools.count == 1 && twoPool.otherPools[0].chip == "SPARE" && twoPool.week != nil)
+        assert(twoPool.otherPools[0].windows.map(\.title) == ["5-hour", "Week"], "the other pool's windows: \(twoPool.otherPools[0].windows.map(\.title))")
+
+        // The word and the glyph come from one reading: a week already reset never says limit beside a low ring.
+        let resetWeek = AccountUsage(id: "x", label: nil, email: nil, plan: nil, status: "live", reason: nil,
+            windows: [UsageLimit(kind: "weekly_all", percent: 100, resetsAt: Date().addingTimeInterval(-60), modelName: nil)],
+            observedAt: Date(), fleetStatus: "ok", headline: "main",
+            pools: [Pool(id: "main", policy: "default", why: nil, until: nil, left: 0, resetsAt: nil, pace: nil),
+                    Pool(id: "spare", policy: "default", why: nil, until: nil, left: 25, resetsAt: nil, pace: nil)])
+        assert(resetWeek.worstUsed(at: Date()) == 75 && resetWeek.severity(at: Date()) == .low)
 
         // Staleness is the feed's word, per row: a cached reading an hour old is ok under its reader's 6 h limit,
         // and a spent pool still says so when another pool heads the row.

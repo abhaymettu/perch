@@ -91,8 +91,7 @@ private struct RowState {
         let stale = account.isStale(at: now)
         let severity = account.severity(at: now)
         if let symbol = severity.symbol {
-            let used = ([account.week?.percent] + account.otherPools.map(\.used)).compactMap { $0 }.max() ?? 0
-            return RowState(word: severity.word(used: used) ?? severity.rawValue, symbol: symbol, color: severity.color,
+            return RowState(word: severity.word(used: account.worstUsed(at: now)) ?? severity.rawValue, symbol: symbol, color: severity.color,
                             stale: stale)
         }
         return stale ? RowState(word: "stale", symbol: "clock", color: .inkMuted, stale: true) : nil
@@ -484,6 +483,9 @@ private struct MeterLine: View {
     let muted: Bool
 
     var body: some View {
+        let severity = passed || muted ? nil : percent.map(Severity.init(used:))
+        let word = severity.flatMap { s in percent.flatMap { s.word(used: $0) } }
+        let shown = [note, word ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         HStack(spacing: 8) {
             Text(title)
                 .font(.system(size: 11))
@@ -492,8 +494,15 @@ private struct MeterLine: View {
 
             Spacer(minLength: 8)
 
-            if !note.isEmpty {
-                Text(note)
+            if let symbol = severity?.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(severity?.color ?? Color.inkMuted)
+                    .accessibilityHidden(true)
+            }
+
+            if !shown.isEmpty {
+                Text(shown)
                     .font(.system(size: 10.5))
                     .monospacedDigit()
                     .foregroundStyle(Color.inkFaint)
@@ -512,7 +521,7 @@ private struct MeterLine: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(passed ? "reset" : percent.map { "\($0) percent used" } ?? "no reading")
+        .accessibilityValue(passed ? "reset" : percent.map { "\($0) percent used" + (word.map { ", \($0)" } ?? "") } ?? "no reading")
     }
 }
 
@@ -550,8 +559,18 @@ private struct PoolLine: View {
     let muted: Bool
 
     var body: some View {
-        let passed = pool.resetsAt.map { $0 <= now } ?? false
-        MeterLine(title: "\(pool.id) pool", percent: pool.used, note: pool.chip ?? "", passed: passed, muted: muted)
+        if pool.windows.isEmpty {
+            let passed = pool.resetsAt.map { $0 <= now } ?? false
+            MeterLine(title: "\(pool.id) pool", percent: pool.used, note: pool.chip ?? "", passed: passed, muted: muted)
+        } else {
+            // Every window of the pool, its policy chip on the first.
+            ForEach(Array(pool.windows.enumerated()), id: \.offset) { i, window in
+                let passed = window.hasReset(at: now)
+                MeterLine(title: "\(pool.id) \(window.title.lowercased())", percent: window.percent,
+                          note: i == 0 ? pool.chip ?? "" : "", passed: passed, muted: muted)
+                    .accessibilityHint(window.exactReset ?? "")
+            }
+        }
     }
 }
 
