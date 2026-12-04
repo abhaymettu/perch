@@ -9,7 +9,7 @@ struct PreviewScenario {
     var accounts: [AccountUsage] = []
     var account: String?
     var menuBarAccount: String?
-    var source = "hearth"
+    var source = "remote"
     var expanded: String?
     var noSleep = false
     var sendTo: [String] = []
@@ -29,10 +29,10 @@ struct PreviewScenario {
 
 extension PreviewScenario {
 
-    /// N = 1, 3, 4 (and one row expanded), 7, and hearth offline: the feed's
-    /// golden fixtures as the poller maps them, made current.
+    /// N = 1, 3, 4 (and one row expanded), a spent pool, 7, and the poller's
+    /// fallback: the feed's golden fixtures as the poller maps them, made current.
     static let all: [PreviewScenario] = [fixture("N1"), fixture("N3"), fixture("N4", sendTo: ["Phone", "Agent"]),
-                                         n4Expanded, fixture("N7", noSleep: true), offline]
+                                         n4Expanded, spentPool, fixture("N7", noSleep: true), offline]
 
     static func fixture(_ name: String, noSleep: Bool = false, sendTo: [String] = []) -> PreviewScenario {
         let feed = LimitsMonitor.fixture(name)
@@ -49,10 +49,18 @@ extension PreviewScenario {
         return scenario
     }
 
-    /// hearth's reading went stale: the poller fell back to this Mac.
+    /// One pool spent, so the spare pool heads its row; that row read an hour ago and still current. Opened, with the menu bar on it.
+    static var spentPool: PreviewScenario {
+        let feed = LimitsMonitor.fixture("ag-dry")
+        let open = feed.accounts.first { $0.pools.count > 1 }?.id
+        return PreviewScenario(name: "N = 4, pool spent", accounts: feed.accounts, account: feed.account,
+                               menuBarAccount: open, expanded: open)
+    }
+
+    /// The main reading went stale: the poller fell back to this Mac.
     static var offline: PreviewScenario {
         let feed = LimitsMonitor.fixture("stale")
-        return PreviewScenario(name: "hearth offline", accounts: feed.accounts, account: feed.account, source: "mac-fallback")
+        return PreviewScenario(name: "fallback", accounts: feed.accounts, account: feed.account, source: "mac-fallback")
     }
 
     /// The README hero: today's four subscriptions; `hot` puts the menu bar on the fullest one.

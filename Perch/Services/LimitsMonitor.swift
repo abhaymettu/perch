@@ -128,8 +128,8 @@ struct Pool: Identifiable, Equatable {
     }
 }
 
-/// One subscription, as the poller last mirrored it from hearth (or read it on
-/// this Mac when hearth was down). Windows of different subscriptions are never
+/// One subscription, as the poller last mirrored it from its main reader (or
+/// read it on this Mac when that reader was down). Windows of different subscriptions are never
 /// added up or averaged.
 struct AccountUsage: Identifiable, Equatable {
     let id: String
@@ -144,12 +144,14 @@ struct AccountUsage: Identifiable, Equatable {
     /// The 2-character badge.
     var short: String = ""
     var rank: Int?
-    /// ok | stale | unreadable | signed_out | unmetered
-    var fleetStatus: String = "ok"
-    /// hearth | mac-fallback
+    /// ok | stale | unreadable | signed_out | unmetered; nil on a row without the feed's v2 block.
+    var fleetStatus: String?
+    /// The poller's main reader, or mac-fallback.
     var source: String?
     var headline: String?
     var pools: [Pool] = []
+    /// When the poller last wrote state.json; nil in frozen previews.
+    var feedAt: Date?
 
     /// Signed out: the numbers are history, kept for reference.
     var isSignedOut: Bool { status == "removed-needs-reauth" || fleetStatus == "signed_out" }
@@ -179,16 +181,21 @@ struct AccountUsage: Identifiable, Equatable {
     /// Three missed polls.
     static let staleAfter: TimeInterval = 15 * 60
 
-    /// Not read within the last 15 minutes, so the numbers may have moved. An
+    /// The feed's word for the row: its writer ages each reading against that
+    /// reader's own limit (a Claude login within minutes, a cached reading within
+    /// hours). The poller going silent for three polls turns every row stale. A
+    /// row without the feed's status falls back to its own 15-minute age. An
     /// unmetered pool has no reading to age.
     func isStale(at now: Date) -> Bool {
         if isUnmetered { return false }
-        return observedAt.map { now.timeIntervalSince($0) > Self.staleAfter } ?? true
+        if let feedAt, now.timeIntervalSince(feedAt) > Self.staleAfter { return true }
+        guard let fleetStatus else { return observedAt.map { now.timeIntervalSince($0) > Self.staleAfter } ?? true }
+        return fleetStatus == "stale"
     }
 }
 
 /// Follows ~/.local/state/perch-usage/state.json, which the perch-usage poller
-/// writes every 300 s from hearth's one reading of every subscription. Perch
+/// writes every 300 s from one reading of every subscription. Perch
 /// makes no network call and reads no credential.
 @Observable
 final class LimitsMonitor {
@@ -197,7 +204,7 @@ final class LimitsMonitor {
     /// names the default.
     private(set) var accounts: [AccountUsage] = []
     private(set) var account: String?
-    /// hearth, or mac-fallback while hearth's reading is missing or stale.
+    /// The poller's main reader, or mac-fallback while that reading is missing or stale.
     private(set) var source: String?
 
     /// The subscription the menu bar title follows, as chosen in the panel.
@@ -213,7 +220,7 @@ final class LimitsMonitor {
     #if DEBUG
     /// Seeded and inert, for the preview harness and the launch check.
     init(frozen accounts: [AccountUsage], account: String? = nil, menuBarAccount: String? = nil,
-         source: String? = "hearth") {
+         source: String? = "remote") {
         self.accounts = accounts
         self.account = account
         self.menuBarAccount = menuBarAccount
@@ -245,11 +252,12 @@ final class LimitsMonitor {
     var menuBarTitle: String { menuBarTitle(at: Date()) }
 
     /// The chosen subscription's week, percent used, with its state in words when
-    /// it is not normal ("93% dry"). A missing, signed-out or stale choice says
-    /// so: never another subscription's numbers in its place.
+    /// it is not normal ("93% dry"). A signed-out or stale choice says so. A
+    /// choice missing from the feed follows the first row, and the panel's mark
+    /// moves with it.
     func menuBarTitle(at now: Date) -> String {
         guard !accounts.isEmpty else { return "Usage …" }
-        guard let picked = selectedAccount else { return "Account not found" }
+        guard let picked = selectedAccount else { return "Usage …" }
         if picked.isSignedOut { return "Signed out" }
         if picked.isUnmetered { return "Active" }
         guard let week = picked.week else { return "Usage unavailable" }
@@ -268,7 +276,13 @@ final class LimitsMonitor {
         FileManager.default.contents(atPath: accountsPath).map { parseAccounts($0) } ?? Feed()
     }
 
-    var menuBarAccountID: String? { menuBarAccount ?? account }
+    /// The pinned row, else the poller's default; when the feed has neither (a row
+    /// disabled at the source), the first row by rank. The pin is kept, so the row
+    /// takes the menu bar back when it returns.
+    var menuBarAccountID: String? {
+        let wanted = menuBarAccount ?? account
+        return accounts.contains { $0.id == wanted } ? wanted : accounts.first?.id
+    }
 
     var selectedAccount: AccountUsage? { accounts.first { $0.id == menuBarAccountID } }
 
@@ -288,7 +302,8 @@ final class LimitsMonitor {
         let read = Self.readAccounts()
         guard stamp == nil || !read.accounts.isEmpty else { return }
         accountsStamp = stamp
-        (account, source, accounts) = (read.account, read.source, read.accounts)
+        (account, source) = (read.account, read.source)
+        accounts = read.accounts.map { var row = $0; row.feedAt = stamp; return row }
     }
 
     struct Feed {
@@ -338,7 +353,7 @@ final class LimitsMonitor {
                 observedAt: when(entry["observed_at"]),
                 short: v2["short"] as? String ?? "",
                 rank: (v2["rank"] as? NSNumber)?.intValue,
-                fleetStatus: v2["status"] as? String ?? "ok",
+                fleetStatus: v2["status"] as? String,
                 source: entry["source"] as? String,
                 headline: v2["headline"] as? String,
                 pools: pools
@@ -369,7 +384,7 @@ final class LimitsMonitor {
             let ranks = feed.accounts.compactMap(\.rank)
             assert(ranks.count == n && ranks == ranks.sorted(), "\(name): ranks \(ranks)")
             assert(feed.accounts.allSatisfy { $0.short.count == 2 && !$0.pools.isEmpty }, "\(name): badge or pools missing")
-            assert(feed.source == "hearth" && feed.accounts.filter { $0.fleetStatus == "ok" }.allSatisfy { !$0.isStale(at: Date()) },
+            assert(feed.source != "mac-fallback" && feed.accounts.filter { $0.fleetStatus == "ok" }.allSatisfy { !$0.isStale(at: Date()) },
                    "\(name): a fresh row reads stale")
         }
 
@@ -384,7 +399,27 @@ final class LimitsMonitor {
         let twoPool = today.accounts.first { $0.pools.count > 1 }!
         assert(twoPool.otherPools.count == 1 && twoPool.otherPools[0].chip == "SPARE" && twoPool.week != nil)
 
-        // A stale hearth reading is said, not hidden.
+        // Staleness is the feed's word, per row: a cached reading an hour old is ok under its reader's 6 h limit,
+        // and a spent pool still says so when another pool heads the row.
+        let dryFeed = fixture("ag-dry")
+        let spent = dryFeed.accounts.first { $0.pools.count > 1 }!
+        assert(spent.fleetStatus == "ok" && !spent.isStale(at: Date()), "an ok row an hour old reads stale")
+        assert(spent.headline != spent.pools.first?.id && spent.severity(at: Date()) == .dry)
+        let onSpent = LimitsMonitor(frozen: dryFeed.accounts, account: dryFeed.account, menuBarAccount: spent.id)
+        assert(!onSpent.menuBarTitle.contains("stale") && onSpent.owlAlert, "got '\(onSpent.menuBarTitle)'")
+        // A poller that stopped writing for three polls turns every metered row stale.
+        var silent = spent
+        silent.feedAt = Date().addingTimeInterval(-16 * 60)
+        assert(silent.isStale(at: Date()))
+
+        // The default login disabled, or a pinned row gone: the menu bar follows the first row, never "not found".
+        for (def, pin) in [("gone", nil), (today.account, "gone")] as [(String?, String?)] {
+            let m = LimitsMonitor(frozen: today.accounts, account: def, menuBarAccount: pin)
+            assert(m.selectedAccount?.id == today.accounts.first?.id && m.menuBarAccountID == today.accounts.first?.id,
+                   "default \(def ?? "nil"), pin \(pin ?? "nil"): \(m.menuBarTitle)")
+        }
+
+        // A stale reading is said, not hidden.
         let stale = fixture("stale")
         assert(stale.accounts.filter { $0.week != nil }.allSatisfy { $0.isStale(at: Date()) && $0.status == "cached" })
 
@@ -437,16 +472,16 @@ final class LimitsMonitor {
         assert(feed.accounts[1].isSignedOut)
         assert(parseAccounts(Data("garbage".utf8)).accounts.isEmpty)
 
-        // Title and card from one row, the state in words; the choice is never swapped for another.
+        // Title and card from one row, the state in words. A poller silent for three polls says stale beside the word.
         let at = ISO8601DateFormatter().date(from: "2026-10-09T15:42:00Z")!
-        let rows = LimitsMonitor(frozen: feed.accounts, account: "acct2")
+        let rows = LimitsMonitor(frozen: feed.accounts.map { var r = $0; r.feedAt = at; return r }, account: "acct2")
         assert(rows.menuBarTitle(at: at) == "93% dry", "got '\(rows.menuBarTitle(at: at))'")
         assert(rows.menuBarTitle(at: at.addingTimeInterval(16 * 60)) == "93% dry · stale")
         assert(rows.owlAlert, "a dry, stale choice alarms")
         let main = LimitsMonitor(frozen: feed.accounts, account: "acct2", menuBarAccount: "acct1")
         assert(main.menuBarTitle(at: at) == "Signed out" && !main.owlAwake && !main.owlAlert)
         let gone = LimitsMonitor(frozen: feed.accounts, account: "acct2", menuBarAccount: "acct9")
-        assert(gone.menuBarTitle(at: at) == "Account not found" && gone.owlAlert)
+        assert(gone.menuBarAccountID == "acct2" && gone.menuBarTitle(at: at) == "93% dry", "a missing pick follows the first row")
         assert(LimitsMonitor(frozen: []).menuBarTitle == "Usage …")
 
         // The owl's cue: the picked account's own week, and nothing once it is signed out.

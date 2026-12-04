@@ -80,6 +80,8 @@ private struct RowState {
     let word: String
     let symbol: String
     let color: Color
+    /// A stale reading that is also low or dry keeps its severity word and glyph; the staleness rides beside it.
+    var stale = false
 
     static func of(_ account: AccountUsage, at now: Date) -> RowState? {
         if account.isSignedOut { return RowState(word: "signed out", symbol: "person.crop.circle.badge.xmark", color: .inkMuted) }
@@ -87,12 +89,18 @@ private struct RowState {
         if account.week == nil && account.otherPools.allSatisfy({ $0.used == nil }) {
             return RowState(word: "no reading", symbol: "questionmark.circle", color: .inkMuted)
         }
-        if account.isStale(at: now) { return RowState(word: "stale", symbol: "clock", color: .inkMuted) }
+        let stale = account.isStale(at: now)
         let severity = account.severity(at: now)
-        guard let symbol = severity.symbol else { return nil }
-        let used = ([account.week?.percent] + account.otherPools.map(\.used)).compactMap { $0 }.max() ?? 0
-        return RowState(word: severity.word(used: used) ?? severity.rawValue, symbol: symbol, color: severity.color)
+        if let symbol = severity.symbol {
+            let used = ([account.week?.percent] + account.otherPools.map(\.used)).compactMap { $0 }.max() ?? 0
+            return RowState(word: severity.word(used: used) ?? severity.rawValue, symbol: symbol, color: severity.color,
+                            stale: stale)
+        }
+        return stale ? RowState(word: "stale", symbol: "clock", color: .inkMuted, stale: true) : nil
     }
+
+    /// Staleness said beside a severity word ("dry" plus "stale"), never instead of it.
+    var alsoStale: Bool { stale && word != "stale" }
 }
 
 /// The 2-character badge.
@@ -176,7 +184,7 @@ private struct CompactRow: View {
                             .monospacedDigit()
                             .foregroundStyle(account.status == "live" ? Color.ink : Color.inkMuted)
                             .frame(width: 36, alignment: .trailing)
-                        Text(week?.countdown(from: now) ?? "")
+                        Text(state?.alsoStale == true ? "stale" : week?.countdown(from: now) ?? "")
                             .font(.system(size: 10.5))
                             .monospacedDigit()
                             .foregroundStyle(Color.inkMuted)
@@ -210,6 +218,7 @@ private struct CompactRow: View {
         if account.isUnmetered { parts.append("active") }
         if let week { parts.append("\(week.percent) percent used, resets in \(week.countdown(from: now))") }
         if let state { parts.append(state.word) }
+        if state?.alsoStale == true { parts.append("stale") }
         if let chip = account.headlinePool?.chip { parts.append(chip.lowercased()) }
         if drivesMenuBar { parts.append("in menu bar") }
         return parts.joined(separator: ", ")
@@ -241,7 +250,8 @@ private struct AccountCard: View {
                         .padding(.top, 6)
                 }
                 if let week = account.week {
-                    WeekBlock(limit: week, now: now, muted: muted)
+                    WeekBlock(limit: week, now: now, muted: muted,
+                              pool: account.pools.count > 1 ? account.headlinePool?.id : nil)
                         .padding(.top, 9)
                 }
                 if let session = account.window("session") {
@@ -322,7 +332,7 @@ private struct AccountCard: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(state.color)
                         .accessibilityHidden(true)
-                    Text(state.word == "stale" ? "stale · \(age)" : state.word)
+                    Text(state.word == "stale" ? "stale · \(age)" : state.alsoStale ? "\(state.word) · stale \(age)" : state.word)
                         .foregroundStyle(Color.ink)
                 }
                 .font(.system(size: 11, weight: .medium))
@@ -403,6 +413,8 @@ struct WeekBlock: View {
     let limit: UsageLimit
     let now: Date
     var muted = false
+    /// The pool the meter belongs to, named on a row with several ("of 3p week used").
+    var pool: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -426,7 +438,7 @@ struct WeekBlock: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Color.inkMuted)
                         .padding(.leading, 1)
-                    Text(limit.percent >= 100 ? "  limit reached" : "  of week used")
+                    Text(limit.percent >= 100 ? "  limit reached" : pool.map { "  of \($0) week used" } ?? "  of week used")
                         .font(.system(size: 11, weight: limit.percent >= 100 ? .medium : .regular))
                         .foregroundStyle(limit.percent >= 100 && !muted ? Color.ink : Color.inkMuted)
                 }
