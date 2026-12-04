@@ -194,7 +194,7 @@ struct AccountUsage: Identifiable, Equatable {
         if isUnmetered { return false }
         if let feedAt, now.timeIntervalSince(feedAt) > Self.staleAfter { return true }
         guard let fleetStatus else { return observedAt.map { now.timeIntervalSince($0) > Self.staleAfter } ?? true }
-        return fleetStatus == "stale"
+        return fleetStatus == "stale" || fleetStatus == "unreadable"   // unreadable keeps only old figures
     }
 }
 
@@ -426,6 +426,10 @@ final class LimitsMonitor {
         assert(spent.headline != spent.pools.first?.id && spent.severity(at: Date()) == .dry)
         let onSpent = LimitsMonitor(frozen: dryFeed.accounts, account: dryFeed.account, menuBarAccount: spent.id)
         assert(!onSpent.menuBarTitle.contains("stale") && onSpent.owlAlert, "got '\(onSpent.menuBarTitle)'")
+        // A row the writer could not read (past its grace) keeps old figures: they read stale, never current.
+        var unread = spent
+        unread.fleetStatus = "unreadable"
+        assert(unread.isStale(at: Date()), "an unreadable row's old figure reads as current")
         // A poller that stopped writing for three polls turns every metered row stale.
         var silent = spent
         silent.feedAt = Date().addingTimeInterval(-16 * 60)
