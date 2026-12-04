@@ -4,8 +4,8 @@
 </h1>
 
 <p align="center">
-An owl in your menu bar that shows how much of your Claude week is gone, for every account you
-use, and when each one resets.
+An owl in your menu bar that shows how much of each AI subscription's week is gone, Claude and
+the rest, and when each one resets.
 </p>
 
 <p align="center">
@@ -17,17 +17,17 @@ use, and when each one resets.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/hero-dark.png" />
-    <img src=".github/hero-light.png" width="520" alt="The Perch popover under its menu bar owl: two Claude accounts, each with its plan beside the name, the week's percent used, when it resets, and the Fable week underneath, then the No Sleep switch turned on and the Send to switch set to Agent, with a cup beside the number in the menu bar" />
+    <img src=".github/hero-light.png" width="520" alt="The Perch popover under its menu bar owl: four subscriptions as one-line rows, each with a two-letter badge, the week's percent used and when it resets, the first marked DRAIN and one with no usage window marked active, then the No Sleep switch turned on and the Send to switch set to Agent, with a cup beside the number in the menu bar" />
   </picture>
 </p>
 
-I run two Claude accounts and kept opening the usage page to see which one still had room this
-week. Perch puts that number next to the clock. Click the owl and you get every account, its
+I run several AI subscriptions and kept opening usage pages to see which one still had room this
+week. Perch puts that number next to the clock. Click the owl and you get every subscription, its
 plan, how much of the week is used and when it resets.
 
 ## Install
 
-Download `Perch-2.2.dmg` from [Releases](https://github.com/abhaymettu/perch/releases/latest) and
+Download `Perch-2.4.dmg` from [Releases](https://github.com/abhaymettu/perch/releases/latest) and
 drag it to Applications. Perch is not notarized yet (see [Limits](#limits)), so a downloaded copy
 needs one command before macOS will open it:
 
@@ -35,23 +35,24 @@ needs one command before macOS will open it:
 xattr -dr com.apple.quarantine /Applications/Perch.app
 ```
 
-The 2.2 download does not have [Send to](#send-to) yet. Build from source (below) to get it.
+Perch draws a usage file it does not write. Until something writes it, the panel says "Usage …".
+[Subscriptions](#subscriptions) gives the smallest file that works.
 
 Requires macOS 14 (Sonoma) or later. The build is universal, Apple silicon and Intel.
 
 ## What it shows
 
-- **One section per account.** The name, its plan beside it in small grey type ("Ultra"), the
-  share of the week already used, and the time until the week resets. The Fable week sits on one
-  quiet line underneath with its own small meter.
-- **The menu bar number.** Beside the owl, the week's percent used for the account you pick,
-  the way the battery item shows its charge. Click an account in the popover to put it in the
-  menu bar. A filled ring and the words "In menu bar" mark the one that is there.
-- **Only what exists.** There is no 5-hour session window any more, so there is no session row.
-  A window that is not reported is not drawn, never shown as a blank or a 0.
-- **Trouble, in words.** A spent week reads "limit reached" in amber. A reading older than 15
-  minutes says "Stale" with its age. A signed-out account collapses to one line that says so.
-  Colour never carries the meaning on its own.
+- **One card or row per subscription.** Up to three get a card: the name, its plan, the share of
+  the week used, when it resets, then the 5-hour window, each model's week and any other pool on
+  quiet lines underneath. Four or more get one row each, opened in place with a click.
+- **The menu bar number.** Beside the owl, the week's percent used for the subscription you
+  pick, the way the battery item shows its charge. Click one in the panel to put it there. A
+  filled ring marks the one that is. If it leaves the file, the first row takes over.
+- **Only what exists.** A window that is not reported is not drawn, never shown as a blank or a
+  0. A subscription with no usage window says `active`.
+- **Trouble, in words.** `low`, `dry` and `limit` each come with their own glyph. A reading the
+  file marks stale says `stale` beside its age, and keeps its `dry` or `limit`. A signed-out
+  subscription says so. Colour never carries the meaning on its own.
 
 The popover follows the system's light or dark appearance on the standard popover material. The
 footer says when the newest reading landed, and the ⋯ menu holds Start at Login, the usage page
@@ -77,7 +78,7 @@ The shape (abridged):
 ```json
 {
   "account": "acct2",
-  "source": "hearth",
+  "source": "remote",
   "accounts": {
     "acct1": {
       "label": "Primary", "plan": "ultra", "status": "live",
@@ -98,9 +99,21 @@ The shape (abridged):
 
 `account` is the default for the menu bar. `source` is `mac-fallback` when the poller could not get
 a fresh reading and read this Mac's own logins instead; the footer then says "from this Mac".
-Missing pieces drop out rather than failing the file. Perch does not ship the poller; anything that
-writes this file works. `Perch/Design/Fixtures.swift` holds the feed's golden fixtures
-(`Scripts/fixtures.py`), which the launch check and the screenshots read.
+`v2.status` is the writer's verdict on each row (`ok`, `stale`, `unreadable`, `signed_out`,
+`unmetered`): the writer knows how old each reader's figures may get, so Perch takes its word. If
+the file itself stops changing for 15 minutes, every row reads stale.
+
+Perch does not ship a poller; anything that rewrites this file works. The smallest useful file is
+one row:
+
+```json
+{ "accounts": { "me": { "label": "Claude", "status": "live",
+  "observed_at": "2026-12-04T15:58:00Z",
+  "weekly": { "usage_percent": 42, "resets_at": "2026-12-08T00:00:00Z" } } } }
+```
+
+Missing pieces drop out rather than failing the file. `Perch/Design/Fixtures.swift` holds the
+feed's golden fixtures, which the launch check and the screenshots read.
 
 ## No Sleep
 
@@ -229,31 +242,29 @@ Perch makes no network call and reads no credential.
 
 A menu bar app runs all day, so its cost is a feature. `Scripts/bench.py` builds a Release copy
 under its own bundle id, runs it with the popover closed, and reports CPU, memory and wakeups.
-Measured on an M4 Pro running macOS 26 with about 1,170 processes, two minutes each
+Measured on an M4 Pro running macOS 26 with about 1,220 processes, two minutes each
 (`Scripts/bench.py 120` and `Scripts/bench.py 120 --owl`):
 
 | | CPU, Perch plus what it spawns | CPU, Perch alone | Memory | Wakeups |
 |---|---|---|---|---|
-| Owl still | 0.20% | 0.07% | 21 MB | 1.4 /s |
-| Owl idling | 2.5% | 2.2% | 22 MB | 24 /s |
+| Owl still | 0.19% | 0.07% | 22 MB | 1.2 /s |
+| Owl idling | 1.6% | 1.4% | 23 MB | 25 /s |
 
 The idling owl draws at 60 frames a second for the second or so each behaviour lasts, about 1 ms a
-frame, and nothing in between. CPU moves with whatever else the Mac is doing: the same build read
-1.6% and 2.2% an hour apart. Run back to back against the owl before it, this one used the same CPU
-or less each time, 4 MB less memory and a third fewer wakeups.
+frame, and nothing in between. CPU moves with whatever else the Mac is doing: an earlier build read
+1.6% and 2.2% an hour apart.
 
-CPU is percent of one core over Perch's whole life, launch included, counting the `security`
-and `claude --version` children it spawns. Memory is the physical footprint (what Activity Monitor shows) read once at
-the end of the run and moves between runs. Wakeups are per second, steady state. The bench makes real usage requests,
-so run it with Claude Code signed in.
+CPU is percent of one core over Perch's whole life, launch included, counting any child process.
+Memory is the physical footprint (what Activity Monitor shows) read once at the end of the run and
+moves between runs. Wakeups are per second, steady state. Perch only reads the usage file, so the
+bench needs no sign-in.
 
 ## Limits
 
 - **Not notarized.** There is no Developer ID certificate yet, so the app is ad-hoc signed and
   Gatekeeper blocks a downloaded copy until the quarantine flag is cleared.
-- **The usage endpoint is undocumented.** Anthropic can change or remove it. If it breaks, Perch
-  says "Usage unavailable" instead of guessing.
-- **Several accounts need a poller.** Perch reads the feed above but does not write it.
+- **It needs a writer.** Perch reads the file above and never fetches usage itself, so it shows
+  nothing until a poller of your own writes that file.
 
 ## Build from source
 
@@ -264,7 +275,7 @@ xcodebuild -scheme Perch -configuration Release -derivedDataPath build build
 open build/Build/Products/Release/Perch.app
 ```
 
-Or open `Perch.xcodeproj` in Xcode 16 or later and run. `Scripts/release.sh 2.3` builds the zip
+Or open `Perch.xcodeproj` in Xcode 16 or later and run. `Scripts/release.sh 2.4` builds the zip
 and DMG for a release. Design work happens in a preview harness rather than the live popover:
 `./shot.sh out.png main` renders every state side by side to a PNG (add `PERCH_APPEARANCE=light`
 for light), and `PERCH_UI_PREVIEW=hero` renders the staged pictures in this README. See
