@@ -1,81 +1,79 @@
 import SwiftUI
 
-/// Every subscription in the feed's rank order, each on its own clocks;
-/// nothing is summed across them. One to three get full cards, where a click
-/// picks the menu bar's subscription. Four or more get 34 pt rows in a list
-/// capped at 360 pt; a click expands a row in place to its full card, which
-/// carries the "Show in menu bar" control.
+/// Every subscription in the feed's rank order, every pool on its own row, every
+/// figure in a column: the 5-hour window, the week, the Fable week, burn and the
+/// time to dry, each with its reset under it, and the lanes the subscription
+/// holds. Nothing opens, collapses or scrolls; one click on a subscription puts
+/// it in the menu bar. Windows of different subscriptions are never summed.
 struct AccountCards: View {
     let monitor: LimitsMonitor
     let now: Date
-    @State private var expanded: String?
-    @State private var listHeight: CGFloat = 0
-
-    static let compactFrom = 4
-    static let listCap: CGFloat = 360
-
-    init(monitor: LimitsMonitor, now: Date, expanded: String? = nil) {
-        self.monitor = monitor
-        self.now = now
-        _expanded = State(initialValue: expanded)
-    }
 
     var body: some View {
-        if monitor.accounts.count < Self.compactFrom {
-            VStack(spacing: 2) {
-                ForEach(monitor.accounts) { account in
-                    let drives = account.id == monitor.menuBarAccountID
-                    Button { monitor.chooseMenuBarAccount(account.id) } label: {
-                        AccountCard(account: account, drivesMenuBar: drives, now: now)
-                    }
-                    .buttonStyle(PanelRowButtonStyle(id: "account.\(account.id)", group: "accounts", lens: 10))
-                    .accessibilityAddTraits(drives ? .isSelected : [])
-                    .accessibilityHint("Shows this subscription in the menu bar")
+        VStack(spacing: 0) {
+            TableHeader()
+            ForEach(monitor.accounts) { account in
+                let drives = account.id == monitor.menuBarAccountID
+                if account.id != monitor.accounts.first?.id {
+                    PerchHairline().padding(.horizontal, Column.inset).opacity(0.7)
                 }
+                Button { monitor.chooseMenuBarAccount(account.id) } label: {
+                    SubscriptionBlock(account: account, drivesMenuBar: drives, now: now)
+                }
+                .buttonStyle(PanelRowButtonStyle(id: "account.\(account.id)", group: "accounts", lens: 10, compact: true))
+                .accessibilityAddTraits(drives ? .isSelected : [])
+                .accessibilityHint("Shows this subscription in the menu bar")
             }
-        } else {
-            ScrollView(.vertical) {
-                VStack(spacing: 2) {
-                    ForEach(monitor.accounts) { account in
-                        let drives = account.id == monitor.menuBarAccountID
-                        if expanded == account.id {
-                            AccountCard(account: account, drivesMenuBar: drives, now: now,
-                                        choose: { monitor.chooseMenuBarAccount(account.id) },
-                                        collapse: { expanded = nil })
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .background(Color.rowPress, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        } else {
-                            Button { expanded = account.id } label: {
-                                CompactRow(account: account, drivesMenuBar: drives, now: now)
-                            }
-                            .buttonStyle(PanelRowButtonStyle(id: "account.\(account.id)", group: "accounts", lens: 10,
-                                                             compact: true))
-                            .accessibilityHint("Expands this subscription")
-                        }
-                    }
-                }
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: ListHeightKey.self, value: proxy.size.height)
-                    }
-                }
-            }
-            .scrollIndicators(.automatic)
-            .frame(height: min(max(listHeight, 1), Self.listCap))
-            .onPreferenceChange(ListHeightKey.self) { listHeight = $0 }
         }
     }
 }
 
-private struct ListHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+// MARK: - Columns
+
+/// One set of widths for the header and every row, so a figure reads down its column.
+enum Column {
+    static let pool: CGFloat = 124
+    static let fiveHour: CGFloat = 54
+    static let week: CGFloat = 66
+    static let fable: CGFloat = 58
+    static let burn: CGFloat = 42
+    static let dry: CGFloat = 60
+    static let gap: CGFloat = 6
+    /// The row button's own inset on each side.
+    static let inset: CGFloat = 10
+    static var figures: CGFloat { fiveHour + week + fable + burn + dry + 4 * gap }
 }
 
-/// What a row says about itself beyond its numbers, most urgent first: signed
-/// out, no reading, stale, then how full it is. Words and a glyph every time.
-private struct RowState {
+private struct TableHeader: View {
+    var body: some View {
+        HStack(spacing: Column.gap) {
+            label("Subscription", Column.pool, .leading)
+            label("5-hour", Column.fiveHour, .leading)
+            label("Week", Column.week, .leading)
+            label("Fable week", Column.fable, .leading)
+            label("Burn", Column.burn, .trailing)
+            label("Dry in", Column.dry, .trailing)
+        }
+        .padding(.horizontal, Column.inset)
+        .padding(.top, 4)
+        .padding(.bottom, 2)
+        .accessibilityHidden(true)
+    }
+
+    private func label(_ text: String, _ width: CGFloat, _ alignment: Alignment) -> some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(Color.inkFaint)
+            .lineLimit(1)
+            .frame(width: width, alignment: alignment)
+    }
+}
+
+// MARK: - A subscription
+
+/// What a subscription says about itself beyond its numbers, most urgent first:
+/// signed out, no reading, stale, then how full it is. Words and a glyph every time.
+struct RowState: Equatable {
     let word: String
     let symbol: String
     let color: Color
@@ -85,14 +83,14 @@ private struct RowState {
     static func of(_ account: AccountUsage, at now: Date) -> RowState? {
         if account.isSignedOut { return RowState(word: "signed out", symbol: "person.crop.circle.badge.xmark", color: .inkMuted) }
         if account.isUnmetered { return nil }
-        if account.week == nil && account.otherPools.allSatisfy({ $0.used == nil }) {
+        if account.week == nil && account.otherPools.allSatisfy({ $0.used == nil }) && account.poolRows.allSatisfy({ $0.week == nil }) {
             return RowState(word: "no reading", symbol: "questionmark.circle", color: .inkMuted)
         }
         let stale = account.isStale(at: now)
         let severity = account.severity(at: now)
         if let symbol = severity.symbol {
-            return RowState(word: severity.word(used: account.worstUsed(at: now)) ?? severity.rawValue, symbol: symbol, color: severity.color,
-                            stale: stale)
+            return RowState(word: severity.word(used: account.worstUsed(at: now)) ?? severity.rawValue, symbol: symbol,
+                            color: severity.color, stale: stale)
         }
         return stale ? RowState(word: "stale", symbol: "clock", color: .inkMuted, stale: true) : nil
     }
@@ -101,17 +99,276 @@ private struct RowState {
     var alsoStale: Bool { stale && word != "stale" }
 }
 
+private struct SubscriptionBlock: View {
+    let account: AccountUsage
+    let drivesMenuBar: Bool
+    let now: Date
+
+    var body: some View {
+        let rows = account.poolRows
+        let muted = account.status != "live" && !account.isUnmetered
+        VStack(alignment: .leading, spacing: 3) {
+            if rows.count > 1 {
+                // A subscription with several pools: its name once, then each pool as an equal row.
+                HStack(spacing: 6) {
+                    identity(width: nil)
+                    Spacer(minLength: 0)
+                }
+                ForEach(rows) { row in
+                    HStack(alignment: .top, spacing: Column.gap) {
+                        HStack(spacing: 4) {
+                            Text(row.id)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.ink)
+                            if let chip = row.chip { PolicyChip(text: chip) }
+                        }
+                        .padding(.leading, 15)
+                        .frame(width: Column.pool, alignment: .leading)
+                        Figures(row: row, now: now, muted: muted)
+                    }
+                }
+            } else {
+                HStack(alignment: .top, spacing: Column.gap) {
+                    identity(width: Column.pool)
+                    if account.isSignedOut {
+                        spanning("Signed out: its numbers are history")
+                    } else if account.isUnmetered {
+                        spanning("Active, no usage window")
+                    } else if let row = rows.first, row.hasFigures {
+                        Figures(row: row, now: now, muted: muted)
+                    } else {
+                        spanning(account.reason ?? "No numbers yet")
+                    }
+                }
+            }
+            Text(footline)
+                .font(.system(size: 10.5))
+                .foregroundStyle(Color.inkMuted)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 15)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(account.name)
+        .accessibilityValue(accessibilityValue)
+    }
+
+    /// Mark, name and badge on the first line; the policy and the state in words under it.
+    private func identity(width: CGFloat?) -> some View {
+        let state = RowState.of(account, at: now)
+        let single = account.poolRows.count <= 1
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                MenuBarMark(on: drivesMenuBar)
+                Text(account.name)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(account.isSignedOut ? Color.inkMuted : Color.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+                Badge(text: account.badge)
+                if !single, let state { StateWord(state: state, age: age) }
+            }
+            if single {
+                HStack(spacing: 5) {
+                    if let chip = account.headlinePool?.chip { PolicyChip(text: chip) }
+                    if let state {
+                        StateWord(state: state, age: age)
+                    } else if account.isUnmetered {
+                        Text("active").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Color.inkMuted)
+                    }
+                }
+                .padding(.leading, 15)
+            }
+        }
+        .frame(width: width, alignment: .leading)
+    }
+
+    private func spanning(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(Color.inkMuted)
+            .lineLimit(2)
+            .frame(width: Column.figures, alignment: .leading)
+            .padding(.top, 1)
+    }
+
+    /// Which subscription titles the menu bar, how long a policy holds, and the lanes it carries.
+    private var footline: String {
+        var parts: [String] = []
+        if drivesMenuBar { parts.append("in menu bar") }
+        if let pool = account.headlinePool, pool.chip != nil, let until = pool.until, until > now {
+            parts.append("\(pool.chip!.lowercased()) until \(Self.until.string(from: until))")
+        }
+        parts.append(account.lanesLine)
+        return parts.joined(separator: " · ")
+    }
+
+    private var age: String {
+        guard let observedAt = account.observedAt else { return "never read" }
+        let minutes = max(0, Int(now.timeIntervalSince(observedAt)) / 60)
+        return switch minutes {
+        case ..<60:   "\(minutes)m"
+        case ..<1440: "\(minutes / 60)h"
+        default:      "\(minutes / 1440)d"
+        }
+    }
+
+    private var accessibilityValue: String {
+        var parts: [String] = []
+        if let state = RowState.of(account, at: now) { parts.append(state.alsoStale ? "\(state.word), stale" : state.word) }
+        if account.isUnmetered { parts.append("active, no usage window") }
+        for row in account.poolRows where row.hasFigures {
+            let name = account.poolRows.count > 1 ? "\(row.id): " : ""
+            let windows = [row.fiveHour, row.week, row.fable].compactMap { $0 }
+                .map { "\($0.title) \($0.hasReset(at: now) ? "reset" : "\($0.percent) percent")" }
+            parts.append(name + windows.joined(separator: ", ") + ", " + row.dry(at: now).spoken)
+        }
+        parts.append(footline)
+        return parts.joined(separator: "; ")
+    }
+
+    static let until: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEE h:mm a"
+        return formatter
+    }()
+}
+
+/// The state word with its glyph: "▲ dry", "◐ low", "stale 20m".
+private struct StateWord: View {
+    let state: RowState
+    let age: String
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: state.symbol)
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(state.color)
+            Text(state.word == "stale" ? "stale \(age)" : state.alsoStale ? "\(state.word) · stale \(age)" : state.word)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(Color.ink)
+                .lineLimit(1)
+        }
+        .fixedSize()
+    }
+}
+
+// MARK: - The figures of one pool
+
+private struct Figures: View {
+    let row: PoolRow
+    let now: Date
+    let muted: Bool
+
+    var body: some View {
+        let dry = row.dry(at: now)
+        HStack(alignment: .top, spacing: Column.gap) {
+            WindowCell(limit: row.fiveHour, now: now, muted: muted, width: Column.fiveHour, idleWord: "idle")
+            WindowCell(limit: row.week, now: now, muted: muted, width: Column.week, idleWord: "n/a")
+            WindowCell(limit: row.fable, now: now, muted: muted, width: Column.fable, idleWord: "n/a")
+            Text(row.burn.map { String(format: "%.1f%%/h", $0) } ?? "n/a")
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(row.burn == nil ? Color.inkFaint : Color.ink)
+                .lineLimit(1)
+                .frame(width: Column.burn, alignment: .trailing)
+            DryCell(dry: dry, muted: muted)
+                .frame(width: Column.dry, alignment: .trailing)
+        }
+    }
+}
+
+/// Percent and its glyph, the meter, and when the window resets.
+private struct WindowCell: View {
+    let limit: UsageLimit?
+    let now: Date
+    let muted: Bool
+    let width: CGFloat
+    let idleWord: String
+
+    var body: some View {
+        let passed = limit?.hasReset(at: now) ?? false
+        let severity: Severity? = (limit == nil || passed || muted) ? nil : limit!.severity
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 3) {
+                if let limit, !passed {
+                    Text("\(limit.percent)%")
+                        .font(.system(size: 12, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(muted ? Color.inkMuted : Color.ink)
+                    if let symbol = severity?.symbol {
+                        Image(systemName: limit.percent >= 100 ? "square.fill" : symbol)
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(severity?.color ?? Color.inkMuted)
+                    }
+                } else {
+                    Text(passed ? "reset" : limit == nil ? idleWord : "")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.inkFaint)
+                }
+            }
+            .frame(height: 14)
+            // A window the pool does not have draws no track: nothing to fill.
+            UsageMeter(fraction: passed ? 0 : Double(limit?.percent ?? 0) / 100, severity: severity, height: 4)
+                .frame(width: width - 6)
+                .opacity(limit == nil ? 0 : 1)
+            Text(limit.flatMap { passed ? nil : $0.resetClock(from: now) } ?? " ")
+                .font(.system(size: 10))
+                .monospacedDigit()
+                .foregroundStyle(Color.inkMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .frame(width: width, alignment: .leading)
+    }
+}
+
+/// The answer to "how long have I got": the heaviest figure in the row when a
+/// window runs dry before it resets.
+private struct DryCell: View {
+    let dry: Dry
+    let muted: Bool
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            HStack(spacing: 3) {
+                if let symbol = dry.symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(muted ? Color.inkMuted : dry.color)
+                }
+                Text(dry.text)
+                    .font(.system(size: 12, weight: dry.urgent ? .bold : .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(dry.urgent && !muted ? Color.ink : Color.inkMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(height: 15)
+            if let window = dry.window {
+                Text(window)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.inkMuted)
+            }
+        }
+    }
+}
+
+// MARK: - Pieces
+
 /// The 2-character badge.
 private struct Badge: View {
     let text: String
 
     var body: some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+            .font(.system(size: 9, weight: .semibold, design: .monospaced))
             .foregroundStyle(Color.inkMuted)
-            .frame(width: 24, height: 15)
+            .frame(width: 22, height: 14)
             .overlay {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                     .strokeBorder(Color.inkFaint.opacity(0.6), lineWidth: 1)
             }
             .accessibilityHidden(true)
@@ -125,270 +382,17 @@ private struct PolicyChip: View {
     var body: some View {
         Text(text)
             .font(.system(size: 8.5, weight: .bold))
-            .tracking(0.6)
+            .tracking(0.5)
             .foregroundStyle(Color.inkMuted)
-            .padding(.horizontal, 3)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1.5)
+            .background(Color.meterTrack, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+            .fixedSize()
     }
 }
 
-/// The 34 pt row: mark 10, badge 24, label (flex), glyph 12, percent 36,
-/// reset 42, trailing slot 38, with 6 pt gaps (4 after the glyph). The slot
-/// holds the state word when there is one, else the policy chip.
-private struct CompactRow: View {
-    let account: AccountUsage
-    let drivesMenuBar: Bool
-    let now: Date
-
-    var body: some View {
-        let state = RowState.of(account, at: now)
-        let week = account.week.flatMap { $0.hasReset(at: now) ? nil : $0 }
-
-        HStack(spacing: 6) {
-            MenuBarMark(on: drivesMenuBar).frame(width: 10)
-            Badge(text: account.badge)
-            Text(account.name)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(account.isSignedOut ? Color.inkMuted : Color.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 4) {
-                Group {
-                    if let state {
-                        Image(systemName: state.symbol)
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(state.color)
-                    } else {
-                        Color.clear
-                    }
-                }
-                .frame(width: 12)
-
-                if let word = state?.word, word == "no reading" || word == "signed out" {
-                    Text(word)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.ink)
-                        .frame(width: 36 + 6 + 42, alignment: .leading)
-                } else if account.isUnmetered {
-                    Text("active")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.inkMuted)
-                        .frame(width: 36 + 6 + 42, alignment: .leading)
-                } else {
-                    HStack(spacing: 6) {
-                        Text(week.map { "\($0.percent)%" } ?? (account.week == nil ? "" : "reset"))
-                            .font(.system(size: 12, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(account.status == "live" ? Color.ink : Color.inkMuted)
-                            .frame(width: 36, alignment: .trailing)
-                        Text(state?.alsoStale == true ? "stale" : week?.countdown(from: now) ?? "")
-                            .font(.system(size: 10.5))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.inkMuted)
-                            .lineLimit(1)
-                            .frame(width: 42, alignment: .leading)
-                    }
-                }
-            }
-
-            Group {
-                if let state, state.word != "no reading", state.word != "signed out" {
-                    Text(state.word)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color.ink)
-                        .minimumScaleFactor(0.8)
-                } else if let chip = account.headlinePool?.chip {
-                    PolicyChip(text: chip)
-                }
-            }
-            .lineLimit(1)
-            .frame(width: 38, alignment: .trailing)
-        }
-        .frame(height: 34 - 12)  // the row button pads 6 above and below
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(account.name)
-        .accessibilityValue(accessibilityValue(state: state, week: week))
-    }
-
-    private func accessibilityValue(state: RowState?, week: UsageLimit?) -> String {
-        var parts: [String] = []
-        if account.isUnmetered { parts.append("active") }
-        if let week { parts.append("\(week.percent) percent used, resets in \(week.countdown(from: now))") }
-        if let state { parts.append(state.word) }
-        if state?.alsoStale == true { parts.append("stale") }
-        if let chip = account.headlinePool?.chip { parts.append(chip.lowercased()) }
-        if drivesMenuBar { parts.append("in menu bar") }
-        return parts.joined(separator: ", ")
-    }
-}
-
-/// The full card: header, the week's meter, the 5-hour window, each model's
-/// week, every other pool, pace, and the policy in force with its reason.
-private struct AccountCard: View {
-    let account: AccountUsage
-    let drivesMenuBar: Bool
-    let now: Date
-    /// Set when the card is an expanded compact row.
-    var choose: (() -> Void)?
-    var collapse: (() -> Void)?
-
-    var body: some View {
-        let muted = account.status != "live"
-
-        VStack(alignment: .leading, spacing: 0) {
-            header
-
-            // A signed-out subscription collapses to its header: its numbers are history.
-            if !account.isSignedOut {
-                if account.isUnmetered {
-                    Text("Active, no usage window")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.inkMuted)
-                        .padding(.top, 6)
-                }
-                if let week = account.week {
-                    WeekBlock(limit: week, now: now, muted: muted,
-                              pool: account.pools.count > 1 ? account.headlinePool?.id : nil)
-                        .padding(.top, 9)
-                }
-                if let session = account.window("session") {
-                    SessionLine(limit: session, now: now, muted: muted)
-                        .padding(.top, 8)
-                }
-                ForEach(account.windows.filter { $0.modelName != nil }) { model in
-                    ModelLine(limit: model, now: now, muted: muted)
-                        .padding(.top, 6)
-                }
-                ForEach(account.otherPools) { pool in
-                    PoolLine(pool: pool, now: now, muted: muted)
-                        .padding(.top, 6)
-                }
-                if account.windows.isEmpty && !account.isUnmetered && account.otherPools.isEmpty {
-                    Text(account.reason ?? "No numbers yet")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.inkMuted)
-                        .lineLimit(2)
-                        .padding(.top, 6)
-                }
-                if let pace = account.headlinePool?.paceLine(at: now) {
-                    footnote(symbol: "speedometer", pace)
-                        .padding(.top, 7)
-                }
-                if let policy = policyText {
-                    footnote(symbol: "arrow.triangle.branch", policy)
-                        .padding(.top, 4)
-                }
-            }
-
-            if let choose {
-                HStack {
-                    Button(drivesMenuBar ? "In menu bar" : "Show in menu bar", action: choose)
-                        .disabled(drivesMenuBar)
-                    Spacer()
-                    if let collapse {
-                        Button("Less", action: collapse)
-                    }
-                }
-                .buttonStyle(.link)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.inkMuted)
-                .padding(.top, 8)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            MenuBarMark(on: drivesMenuBar)
-                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-
-            Badge(text: account.badge)
-                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-
-            Text(account.name)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(account.isSignedOut ? Color.inkMuted : Color.ink)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .layoutPriority(1)
-
-            if let plan = account.plan {
-                Text(plan.capitalized)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.inkFaint)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            if let state = RowState.of(account, at: now) {
-                HStack(spacing: 4) {
-                    Image(systemName: state.symbol)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(state.color)
-                        .accessibilityHidden(true)
-                    Text(state.word == "stale" ? "stale · \(age)" : state.alsoStale ? "\(state.word) · stale \(age)" : state.word)
-                        .foregroundStyle(Color.ink)
-                }
-                .font(.system(size: 11, weight: .medium))
-                .lineLimit(1)
-                .fixedSize()
-            } else if let chip = account.headlinePool?.chip {
-                PolicyChip(text: chip)
-            } else if drivesMenuBar && choose == nil {
-                Text("In menu bar")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.inkFaint)
-                    .fixedSize()
-            }
-        }
-    }
-
-    /// "DRAIN until Fri 5:00 PM: spend this one first". The default policy says nothing.
-    private var policyText: String? {
-        guard let pool = account.headlinePool, let chip = pool.chip else { return nil }
-        var text = chip
-        if let until = pool.until { text += " until " + Self.until.string(from: until) }
-        if let why = pool.why, !why.isEmpty { text += ": " + why }
-        return text
-    }
-
-    private func footnote(symbol: String, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Image(systemName: symbol)
-                .font(.system(size: 9.5))
-                .foregroundStyle(Color.inkFaint)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.system(size: 11))
-                .foregroundStyle(Color.inkMuted)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var age: String {
-        guard let observedAt = account.observedAt else { return "never read" }
-        let minutes = max(0, Int(now.timeIntervalSince(observedAt)) / 60)
-        return switch minutes {
-        case ..<60:   "\(minutes)m"
-        case ..<1440: "\(minutes / 60)h"
-        default:      "\(minutes / 1440)d"
-        }
-    }
-
-    static let until: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "EEE h:mm a"
-        return formatter
-    }()
-}
-
-/// Filled when this subscription titles the menu bar, an empty ring otherwise:
-/// shape carries the meaning, so it reads without colour.
+/// Filled when this subscription titles the menu bar, an empty ring otherwise;
+/// the footline says "in menu bar" in words, so it reads without colour.
 private struct MenuBarMark: View {
     let on: Bool
 
@@ -403,177 +407,6 @@ private struct MenuBarMark: View {
         }
         .frame(width: 9, height: 9)
         .accessibilityHidden(true)
-    }
-}
-
-/// The week at a glance: percent used, when it resets, and the meter.
-struct WeekBlock: View {
-    let limit: UsageLimit
-    let now: Date
-    var muted = false
-    /// The pool the meter belongs to, named on a row with several ("of 3p week used").
-    var pool: String?
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let passed = limit.hasReset(at: now)
-
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                if passed {
-                    Text("Week reset")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Color.inkMuted)
-                } else {
-                    Text("\(limit.percent)")
-                        .font(.system(size: 22, weight: .semibold))
-                        .tracking(-0.5)
-                        .monospacedDigit()
-                        .foregroundStyle(muted ? Color.inkMuted : Color.ink)
-                        .contentTransition(.numericText(value: Double(limit.percent)))
-                    Text("%")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Color.inkMuted)
-                        .padding(.leading, 1)
-                    Text(limit.percent >= 100 ? "  limit reached" : pool.map { "  of \($0) week used" } ?? "  of week used")
-                        .font(.system(size: 11, weight: limit.percent >= 100 ? .medium : .regular))
-                        .foregroundStyle(limit.percent >= 100 && !muted ? Color.ink : Color.inkMuted)
-                }
-
-                Spacer(minLength: 8)
-
-                Text(resetText(passed: passed))
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.inkMuted)
-                    .lineLimit(1)
-            }
-
-            UsageMeter(fraction: passed ? 0 : Double(limit.percent) / 100,
-                       severity: muted ? nil : limit.severity, height: 5)
-        }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: limit.percent)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Week")
-        .accessibilityHint(limit.exactReset ?? "")
-        .accessibilityValue(passed ? "reset" : "\(limit.percent) percent used, \(resetText(passed: false))")
-    }
-
-    private func resetText(passed: Bool) -> String {
-        if passed { return "next reading soon" }
-        let countdown = limit.countdown(from: now)
-        return countdown.isEmpty ? "" : "resets in \(countdown)"
-    }
-
-    static let exact: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "'Resets' EEE MMM d, h:mm a"
-        return formatter
-    }()
-}
-
-/// One quiet line with a short meter: a label, the meter, the percent, and a
-/// trailing note (a countdown or a policy chip).
-private struct MeterLine: View {
-    let title: String
-    let percent: Int?
-    let note: String
-    let passed: Bool
-    let muted: Bool
-    /// The unrounded figure the band comes from, when there is one.
-    var exact: Double? = nil
-
-    var body: some View {
-        let severity = passed || muted ? nil : (exact ?? percent.map(Double.init)).map(Severity.init(used:))
-        let word = severity.flatMap { s in percent.flatMap { s.word(used: $0) } }
-        let shown = [note, word ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        HStack(spacing: 8) {
-            Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(Color.inkMuted)
-                .lineLimit(1)
-
-            Spacer(minLength: 8)
-
-            if let symbol = severity?.symbol {
-                Image(systemName: symbol)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(severity?.color ?? Color.inkMuted)
-                    .accessibilityHidden(true)
-            }
-
-            if !shown.isEmpty {
-                Text(shown)
-                    .font(.system(size: 10.5))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.inkFaint)
-                    .lineLimit(1)
-            }
-
-            UsageMeter(fraction: passed ? 0 : Double(percent ?? 0) / 100,
-                       severity: severity, height: 3)
-                .frame(width: 64)
-
-            Text(passed ? "reset" : percent.map { "\($0)%" } ?? "n/a")
-                .font(.system(size: 11, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(muted ? Color.inkMuted : Color.ink)
-                .frame(width: 34, alignment: .trailing)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue(passed ? "reset" : percent.map { "\($0) percent used" + (word.map { ", \($0)" } ?? "") } ?? "no reading")
-    }
-}
-
-/// The 5-hour window.
-private struct SessionLine: View {
-    let limit: UsageLimit
-    let now: Date
-    let muted: Bool
-
-    var body: some View {
-        let passed = limit.hasReset(at: now)
-        MeterLine(title: limit.title, percent: limit.percent, note: passed ? "" : limit.countdown(from: now),
-                  passed: passed, muted: muted, exact: limit.exact)
-            .accessibilityHint(limit.exactReset ?? "")
-    }
-}
-
-/// A model's own week.
-struct ModelLine: View {
-    let limit: UsageLimit
-    let now: Date
-    var muted = false
-
-    var body: some View {
-        let passed = limit.hasReset(at: now)
-        MeterLine(title: limit.title, percent: limit.percent, note: "", passed: passed, muted: muted, exact: limit.exact)
-            .accessibilityHint(limit.exactReset ?? "")
-    }
-}
-
-/// Another pool of the same subscription, with its own policy.
-private struct PoolLine: View {
-    let pool: Pool
-    let now: Date
-    let muted: Bool
-
-    var body: some View {
-        if pool.windows.isEmpty {
-            let passed = pool.resetsAt.map { $0 <= now } ?? false
-            MeterLine(title: "\(pool.id) pool", percent: pool.used, note: pool.chip ?? "", passed: passed, muted: muted,
-                      exact: pool.left.map { 100 - $0 })
-        } else {
-            // Every window of the pool, its policy chip on the first.
-            ForEach(Array(pool.windows.enumerated()), id: \.offset) { i, window in
-                let passed = window.hasReset(at: now)
-                MeterLine(title: "\(pool.id) \(window.title.lowercased())", percent: window.percent,
-                          note: i == 0 ? pool.chip ?? "" : "", passed: passed, muted: muted, exact: window.exact)
-                    .accessibilityHint(window.exactReset ?? "")
-            }
-        }
     }
 }
 
@@ -603,7 +436,117 @@ struct UsageMeter: View {
     }
 }
 
+// MARK: - Dry in
+
+/// When a pool runs out: spent now, dry before a window resets, lasts to every
+/// reset, or not being spent at all.
+enum Dry: Equatable {
+    case spent(window: String)
+    case at(Date, window: String, from: Date)
+    case lasts
+    case idle
+    case unknown
+
+    var text: String {
+        switch self {
+        case .spent:                  "spent"
+        case let .at(date, _, now):   Self.duration(date.timeIntervalSince(now))
+        case .lasts:                  "lasts"
+        case .idle:                   "no burn"
+        case .unknown:                "n/a"
+        }
+    }
+
+    /// The window that runs out, when it is not the week.
+    var window: String? {
+        switch self {
+        case let .spent(window), let .at(_, window, _): window == "Week" ? nil : window.lowercased()
+        default: nil
+        }
+    }
+
+    var urgent: Bool {
+        switch self {
+        case .spent, .at: true
+        default: false
+        }
+    }
+
+    /// A filled square for spent, a triangle for running dry before its reset.
+    var symbol: String? {
+        switch self {
+        case .spent: "square.fill"
+        case .at:    "triangle.fill"
+        default:     nil
+        }
+    }
+
+    var color: Color { urgent ? .sevDry : .inkMuted }
+
+    var spoken: String {
+        switch self {
+        case let .spent(window):          "\(window) spent"
+        case let .at(date, window, now):  "\(window) dry in \(Self.duration(date.timeIntervalSince(now)))"
+        case .lasts:                      "lasts to reset"
+        case .idle:                       "no burn"
+        case .unknown:                    "no burn rate"
+        }
+    }
+
+    /// "40m", "4h 35m", "2d 3h".
+    static func duration(_ seconds: TimeInterval) -> String {
+        let minutes = max(0, Int(seconds.rounded()) / 60)
+        switch minutes {
+        case ..<60:   return "\(minutes)m"
+        case ..<1440: return minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes / 60)h \(minutes % 60)m"
+        default:      return minutes % 1440 / 60 == 0 ? "\(minutes / 1440)d" : "\(minutes / 1440)d \(minutes % 1440 / 60)h"
+        }
+    }
+
+    /// Spent beats running dry beats lasting. A window dries at its burn from
+    /// the moment it was read; one that would last to its reset does not count.
+    static func of(_ windows: [UsageLimit], observedAt: Date?, at now: Date) -> Dry {
+        let open = windows.filter { !$0.hasReset(at: now) }
+        if let spent = open.first(where: { ($0.exact ?? Double($0.percent)) >= 100 }) { return .spent(window: spent.title) }
+        let read = observedAt ?? now
+        let drying = open.compactMap { w -> (Date, String)? in
+            guard let burn = w.burn, burn > 0 else { return nil }
+            let left = 100 - (w.exact ?? Double(w.percent))
+            let date = read.addingTimeInterval(left / burn * 3600)
+            if let reset = w.resetsAt, date >= reset { return nil }
+            return (max(date, now), w.title)
+        }
+        if let first = drying.min(by: { $0.0 < $1.0 }) { return .at(first.0, window: first.1, from: now) }
+        if open.contains(where: { ($0.burn ?? 0) > 0 }) { return .lasts }
+        if open.contains(where: { $0.burn != nil }) { return .idle }
+        return .unknown
+    }
+}
+
 extension UsageLimit {
     /// When the window resets, to the minute, for VoiceOver.
-    var exactReset: String? { resetsAt.map { WeekBlock.exact.string(from: $0) } }
+    var exactReset: String? { resetsAt.map { UsageLimit.exactFormat.string(from: $0) } }
+
+    /// "8:40 PM" today, "Sat 8 PM" within the week, "Dec 14" past it.
+    func resetClock(from now: Date) -> String? {
+        guard let resetsAt else { return nil }
+        let calendar = Calendar.current
+        let minutes = calendar.component(.minute, from: resetsAt)
+        let time = minutes == 0 ? "h a" : "h:mm a"
+        let formatter = DateFormatter()
+        if calendar.isDate(resetsAt, inSameDayAs: now) {
+            formatter.dateFormat = time
+        } else if resetsAt.timeIntervalSince(now) < 6 * 86400 {
+            formatter.dateFormat = "EEE " + time
+        } else {
+            formatter.dateFormat = "MMM d"
+        }
+        return formatter.string(from: resetsAt)
+    }
+
+    static let exactFormat: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "'Resets' EEE MMM d, h:mm a"
+        return formatter
+    }()
 }

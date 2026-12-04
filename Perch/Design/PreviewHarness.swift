@@ -10,7 +10,6 @@ struct PreviewScenario {
     var account: String?
     var menuBarAccount: String?
     var source = "remote"
-    var expanded: String?
     var noSleep = false
     var sendTo: [String] = []
     var sentTo: SendResult?
@@ -42,7 +41,7 @@ extension PreviewScenario {
     /// fallback: the feed's golden fixtures as the poller maps them, made current.
     static let all: [PreviewScenario] = [fixture("N1", lamp: .on(LampSetting(preset: .sky, brightness: 70)), lampPaletteOpen: true),
                                          fixture("N3", lamp: .off), fixture("N4", sendTo: ["Phone", "Agent"], lamp: .on(.first)),
-                                         n4Expanded, spentPool, fixture("N7", noSleep: true, lamp: .noSignal), offline]
+                                         n4OnPool, spentPool, fixture("N7", noSleep: true, lamp: .noSignal), offline]
 
     static func fixture(_ name: String, noSleep: Bool = false, sendTo: [String] = [], lamp: LampReading? = nil,
                         lampPaletteOpen: Bool = false) -> PreviewScenario {
@@ -68,11 +67,11 @@ extension PreviewScenario {
     }()
 
     /// A two-pool subscription opened in place, with the menu bar on it.
-    static var n4Expanded: PreviewScenario {
+    static var n4OnPool: PreviewScenario {
         var scenario = fixture("N4")
         let open = scenario.accounts.first { $0.pools.count > 1 }?.id
-        scenario = PreviewScenario(name: "N = 4, row open", accounts: scenario.accounts, account: scenario.account,
-                                   menuBarAccount: open, expanded: open)
+        scenario = PreviewScenario(name: "N = 4, menu bar on a pool", accounts: scenario.accounts, account: scenario.account,
+                                   menuBarAccount: open)
         return scenario
     }
 
@@ -81,7 +80,16 @@ extension PreviewScenario {
         let feed = LimitsMonitor.fixture("ag-dry")
         let open = feed.accounts.first { $0.pools.count > 1 }?.id
         return PreviewScenario(name: "N = 4, pool spent", accounts: feed.accounts, account: feed.account,
-                               menuBarAccount: open, expanded: open)
+                               menuBarAccount: open)
+    }
+
+    /// `PERCH_UI_PREVIEW=live PERCH_STATE_FILE=<state.json>`: a feed file as written, for a still of real numbers.
+    static var live: PreviewScenario {
+        let path = ProcessInfo.processInfo.environment["PERCH_STATE_FILE"] ?? ""
+        let feed = FileManager.default.contents(atPath: path).map { LimitsMonitor.parseAccounts($0) } ?? LimitsMonitor.Feed()
+        return PreviewScenario(name: "live", accounts: feed.accounts, account: feed.account,
+                               menuBarAccount: ProcessInfo.processInfo.environment["PERCH_MENU_BAR"],
+                               sendTo: ["Instinct", "Driver"])
     }
 
     /// The main reading went stale: the poller fell back to this Mac.
@@ -154,9 +162,10 @@ enum PreviewHarness {
     @MainActor static func present() {
         if ProcessInfo.processInfo.environment["PERCH_UI_PREVIEW"] == "hero" { return presentHero() }
         let gap: CGFloat = 26
-        let scenarios = ProcessInfo.processInfo.environment["PERCH_UI_PREVIEW"] == "hover" ? PreviewScenario.hovers : PreviewScenario.all
+        let set = ProcessInfo.processInfo.environment["PERCH_UI_PREVIEW"]
+        let scenarios = set == "hover" ? PreviewScenario.hovers : set == "live" ? [PreviewScenario.live] : PreviewScenario.all
         let width = (UsagePopup.panelWidth + gap) * CGFloat(scenarios.count) + gap
-        let height: CGFloat = 720
+        let height: CGFloat = set == "live" ? 640 : 1000
 
         let content = HStack(alignment: .top, spacing: gap) {
                 ForEach(scenarios, id: \.name) { scenario in
@@ -165,7 +174,7 @@ enum PreviewHarness {
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: true)
                         BarItem(monitor: monitor, noSleep: scenario.noSleep, dark: false)
                         UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: scenario.noSleep), lamp: Lamp(frozen: scenario.lamp),
-                                   targets: scenario.targets, expanded: scenario.expanded,
+                                   targets: scenario.targets,
                                    lampPaletteOpen: scenario.lampPaletteOpen,
                                    hover: HoverField(frozen: scenario.hover, group: scenario.hoverGroup,
                                                      point: scenario.hoverPoint),

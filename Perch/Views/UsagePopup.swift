@@ -5,15 +5,13 @@ import SwiftUI
 /// message targets are set up, then a footer with freshness and the app's few
 /// settings. Nothing else is scanned or shown.
 struct UsagePopup: View {
-    static let panelWidth: CGFloat = 316
+    static let panelWidth: CGFloat = 470
     static let minHeight: CGFloat = 96
 
     let monitor: LimitsMonitor
     let noSleep: NoSleep
     let lamp: Lamp
     let targets: MessageTargets
-    /// The preview harness opens one compact row expanded.
-    var expanded: String?
     /// The preview harness opens the lamp's colours; the app starts them closed.
     var lampPaletteOpen = false
     /// One hover for the whole panel; the harness passes a frozen one.
@@ -32,7 +30,7 @@ struct UsagePopup: View {
                     if monitor.accounts.isEmpty {
                         placeholder
                     } else {
-                        AccountCards(monitor: monitor, now: context.date, expanded: expanded)
+                        AccountCards(monitor: monitor, now: context.date)
                     }
                 }
                 .padding(6)
@@ -101,6 +99,28 @@ struct UsagePopup: View {
     }
 
     static let radius: CGFloat = 12
+
+    #if DEBUG
+    /// The tallest panel a laptop's menu bar can hang without scrolling.
+    static let heightCap: CGFloat = 860
+
+    /// Every golden fixture, up to nine subscriptions, with every switch row
+    /// showing, fits under the cap: every pool reads without a click or a scroll.
+    @MainActor static func layoutCheck() {
+        for name in ["N1", "N2", "N3", "N4", "N6", "N7", "N9", "ag-dry", "stale"] {
+            let feed = LimitsMonitor.fixture(name)
+            let monitor = LimitsMonitor(frozen: feed.accounts, account: feed.account)
+            let popup = UsagePopup(monitor: monitor, noSleep: NoSleep(frozen: false), lamp: Lamp(frozen: .off),
+                                   targets: MessageTargets(frozen: [MessageTarget(name: "A", command: ["/usr/bin/true"]),
+                                                                    MessageTarget(name: "B", command: ["/usr/bin/true"])],
+                                                           selected: "A", lastResult: nil))
+            let host = NSHostingView(rootView: popup.fixedSize(horizontal: false, vertical: true))
+            let size = host.fittingSize
+            assert(size.height <= heightCap, "\(name): panel \(Int(size.height)) pt tall, over \(Int(heightCap))")
+            assert(abs(size.width - panelWidth) < 1, "\(name): panel \(Int(size.width)) pt wide")
+        }
+    }
+    #endif
 
     /// Never a 0%: until the poller has written there is no number to show.
     private var placeholder: some View {

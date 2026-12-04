@@ -58,6 +58,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         Lamp.selfCheck()
         HoverField.selfCheck()
         MessageTargets.selfCheck() // about 0.6 s, before the harness can write a PNG
+        MainActor.assumeIsolated { UsagePopup.layoutCheck() }
 
         if PreviewHarness.isEnabled {
             // A shot never shows a Dock icon or a window; see PreviewHarness.
@@ -434,8 +435,10 @@ extension MenuBarController {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
                 let now = usage.menuBarAccountID
-                let ok = now == row.id && (shownTitle ?? "") == usage.menuBarTitle
-                if !ok && !(before == row.id && now == row.id) { failures += 1 }
+                // The row sits whole inside the panel: seen and clicked without a scroll.
+                let inside = region.map { panel.contentView?.bounds.contains($0.rect.insetBy(dx: 1, dy: 1)) ?? false } ?? false
+                let ok = inside && now == row.id && (shownTitle ?? "") == usage.menuBarTitle
+                if !ok { failures += 1 }
                 print("PROBE press \(row.id) found=\(target) pressed=\(pressed) menuBar \(before ?? "nil") -> \(now ?? "nil") title=\(shownTitle ?? "nil") \(ok ? "ok" : "NOT SWITCHED")")
                 fflush(stdout)
                 press(i + 1)

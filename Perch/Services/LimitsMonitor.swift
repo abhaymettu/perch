@@ -44,6 +44,8 @@ struct UsageLimit: Identifiable, Equatable {
     let modelName: String?
     /// The unrounded percent used, when the feed gave one; the band comes from it.
     var exact: Double? = nil
+    /// Percent of the window spent per hour, as the reader last measured it.
+    var burn: Double? = nil
 
     var id: String { modelName.map { "\(kind):\($0)" } ?? kind }
 
@@ -158,6 +160,37 @@ struct AccountUsage: Identifiable, Equatable {
     var pools: [Pool] = []
     /// When the poller last wrote state.json; nil in frozen previews.
     var feedAt: Date?
+    /// The lanes running on this subscription, by name, as hearth last saw them.
+    var laneNames: [String] = []
+    /// How many, when only the count came through.
+    var laneCount: Int?
+
+    /// "3 lanes: a, b, c", "2 lanes", or "no lanes".
+    var lanesLine: String {
+        let count = laneNames.isEmpty ? laneCount ?? 0 : laneNames.count
+        guard count > 0 else { return "no lanes" }
+        let head = count == 1 ? "1 lane" : "\(count) lanes"
+        return laneNames.isEmpty ? head : head + ": " + laneNames.joined(separator: ", ")
+    }
+
+    /// One row per pool, each with its own windows. A row from the Mac fallback,
+    /// whose pools carry no windows, takes the subscription's own.
+    var poolRows: [PoolRow] {
+        if isUnmetered || isSignedOut { return [] }
+        let windowed = pools.filter { !$0.windows.isEmpty }
+        if windowed.isEmpty {
+            let pool = headlinePool
+            return [PoolRow(id: pool?.id ?? "main", chip: pool?.chip, fiveHour: window("session"), week: week,
+                            fable: windows.first { $0.modelName != nil }, paceBurn: pool?.pace?.burn, observedAt: observedAt)]
+        }
+        return windowed.map { pool in
+            PoolRow(id: pool.id, chip: pool.chip,
+                    fiveHour: pool.windows.first { $0.kind == "session" },
+                    week: pool.windows.filter { $0.kind == "weekly_all" }.max { $0.percent < $1.percent },
+                    fable: pool.windows.first { $0.modelName != nil },
+                    paceBurn: pool.pace?.burn, observedAt: observedAt)
+        }
+    }
 
     /// Signed out: the numbers are history, kept for reference.
     var isSignedOut: Bool { status == "removed-needs-reauth" || fleetStatus == "signed_out" }
@@ -201,6 +234,31 @@ struct AccountUsage: Identifiable, Equatable {
         if let feedAt, now.timeIntervalSince(feedAt) > Self.staleAfter { return true }
         guard let fleetStatus else { return observedAt.map { now.timeIntervalSince($0) > Self.staleAfter } ?? true }
         return fleetStatus == "stale" || fleetStatus == "unreadable"   // unreadable keeps only old figures
+    }
+}
+
+/// One pool's columns: its 5-hour window, its week, its model week, its burn.
+struct PoolRow: Identifiable, Equatable {
+    let id: String
+    let chip: String?
+    let fiveHour: UsageLimit?
+    let week: UsageLimit?
+    let fable: UsageLimit?
+    let paceBurn: Double?
+    let observedAt: Date?
+
+    /// The week's burn, else the pool's measured pace.
+    var burn: Double? { week?.burn ?? paceBurn }
+
+    var hasFigures: Bool { fiveHour != nil || week != nil || fable != nil }
+
+    func dry(at now: Date) -> Dry {
+        var windows = [fiveHour, week, fable].compactMap { $0 }
+        // A week without its own burn spends at the pool's pace.
+        if let i = windows.firstIndex(where: { $0.kind == "weekly_all" && $0.burn == nil }), let paceBurn {
+            windows[i].burn = paceBurn
+        }
+        return Dry.of(windows, observedAt: observedAt, at: now)
     }
 }
 
@@ -350,6 +408,13 @@ final class LimitsMonitor {
                               resetsAt: when(value["resets_at"]), modelName: model, exact: used)
         }
 
+        // hearth's names first; a count alone when only that came through; else this Mac's manifest.
+        func laneNames(_ entry: [String: Any]) -> [String] {
+            if let names = entry["hearth_lane_names"] as? [String] { return names }
+            if ((entry["hearth_lanes"] as? NSNumber)?.intValue ?? 0) > 0 { return [] }
+            return entry["lanes"] as? [String] ?? []
+        }
+
         let accounts = raw.map { id, entry -> AccountUsage in
             let v2 = entry["v2"] as? [String: Any] ?? [:]
             let models = (entry["models"] as? [String: Any] ?? [:]).sorted { $0.key < $1.key }
@@ -363,10 +428,13 @@ final class LimitsMonitor {
                             pace: pace.map { Pace(need: number($0["need_per_hour"]), burn: number($0["burn_per_hour"]),
                                                   verdict: $0["verdict"] as? String) },
                             windows: (p["windows"] as? [[String: Any]] ?? []).compactMap { w in
-                                guard let left = number(w["left"]), !((w["id"] as? String) ?? "").hasPrefix("model:") else { return nil }
-                                return UsageLimit(kind: w["kind"] as? String == "5h" ? "session" : "weekly_all",
-                                                  percent: min(max(Int((100 - left).rounded()), 0), 100),
-                                                  resetsAt: when(w["resets_at"]), modelName: nil, exact: 100 - left)
+                                guard let left = number(w["left"]) else { return nil }
+                                let id = w["id"] as? String ?? ""
+                                let model = id.hasPrefix("model:") ? String(id.dropFirst(6)).capitalized : nil
+                                let kind = model != nil ? "weekly_scoped" : w["kind"] as? String == "5h" ? "session" : "weekly_all"
+                                return UsageLimit(kind: kind, percent: min(max(Int((100 - left).rounded()), 0), 100),
+                                                  resetsAt: when(w["resets_at"]), modelName: model, exact: 100 - left,
+                                                  burn: number(w["burn_per_hour"]))
                             })
             }
             return AccountUsage(
@@ -384,7 +452,9 @@ final class LimitsMonitor {
                 fleetStatus: v2["status"] as? String,
                 source: entry["source"] as? String,
                 headline: v2["headline"] as? String,
-                pools: pools
+                pools: pools,
+                laneNames: laneNames(entry),
+                laneCount: (entry["hearth_lanes"] as? NSNumber)?.intValue
             )
         }
         return Feed(account: root["account"] as? String, source: root["source"] as? String,
