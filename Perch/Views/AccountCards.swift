@@ -481,9 +481,11 @@ private struct MeterLine: View {
     let note: String
     let passed: Bool
     let muted: Bool
+    /// The unrounded figure the band comes from, when there is one.
+    var exact: Double? = nil
 
     var body: some View {
-        let severity = passed || muted ? nil : percent.map(Severity.init(used:))
+        let severity = passed || muted ? nil : (exact ?? percent.map(Double.init)).map(Severity.init(used:))
         let word = severity.flatMap { s in percent.flatMap { s.word(used: $0) } }
         let shown = [note, word ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         HStack(spacing: 8) {
@@ -510,7 +512,7 @@ private struct MeterLine: View {
             }
 
             UsageMeter(fraction: passed ? 0 : Double(percent ?? 0) / 100,
-                       severity: muted ? nil : percent.map(Severity.init(used:)), height: 3)
+                       severity: severity, height: 3)
                 .frame(width: 64)
 
             Text(passed ? "reset" : percent.map { "\($0)%" } ?? "n/a")
@@ -534,7 +536,7 @@ private struct SessionLine: View {
     var body: some View {
         let passed = limit.hasReset(at: now)
         MeterLine(title: limit.title, percent: limit.percent, note: passed ? "" : limit.countdown(from: now),
-                  passed: passed, muted: muted)
+                  passed: passed, muted: muted, exact: limit.exact)
             .accessibilityHint(limit.exactReset ?? "")
     }
 }
@@ -547,7 +549,7 @@ struct ModelLine: View {
 
     var body: some View {
         let passed = limit.hasReset(at: now)
-        MeterLine(title: limit.title, percent: limit.percent, note: "", passed: passed, muted: muted)
+        MeterLine(title: limit.title, percent: limit.percent, note: "", passed: passed, muted: muted, exact: limit.exact)
             .accessibilityHint(limit.exactReset ?? "")
     }
 }
@@ -561,13 +563,14 @@ private struct PoolLine: View {
     var body: some View {
         if pool.windows.isEmpty {
             let passed = pool.resetsAt.map { $0 <= now } ?? false
-            MeterLine(title: "\(pool.id) pool", percent: pool.used, note: pool.chip ?? "", passed: passed, muted: muted)
+            MeterLine(title: "\(pool.id) pool", percent: pool.used, note: pool.chip ?? "", passed: passed, muted: muted,
+                      exact: pool.left.map { 100 - $0 })
         } else {
             // Every window of the pool, its policy chip on the first.
             ForEach(Array(pool.windows.enumerated()), id: \.offset) { i, window in
                 let passed = window.hasReset(at: now)
                 MeterLine(title: "\(pool.id) \(window.title.lowercased())", percent: window.percent,
-                          note: i == 0 ? pool.chip ?? "" : "", passed: passed, muted: muted)
+                          note: i == 0 ? pool.chip ?? "" : "", passed: passed, muted: muted, exact: window.exact)
                     .accessibilityHint(window.exactReset ?? "")
             }
         }

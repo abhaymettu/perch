@@ -7,7 +7,9 @@ import SwiftUI
 enum Severity: String, Equatable {
     case normal, low, dry
 
-    init(used: Int) { self = used >= 90 ? .dry : used >= 70 ? .low : .normal }
+    /// Banded on the exact figure, before any rounding, as the feed and the phone band.
+    init(used: Double) { self = used >= 90 ? .dry : used >= 70 ? .low : .normal }
+    init(used: Int) { self.init(used: Double(used)) }
 
     /// "low", "dry", or "limit" once the window is spent; nothing when normal.
     func word(used: Int) -> String? {
@@ -40,6 +42,8 @@ struct UsageLimit: Identifiable, Equatable {
     let percent: Int
     let resetsAt: Date?
     let modelName: String?
+    /// The unrounded percent used, when the feed gave one; the band comes from it.
+    var exact: Double? = nil
 
     var id: String { modelName.map { "\(kind):\($0)" } ?? kind }
 
@@ -48,7 +52,7 @@ struct UsageLimit: Identifiable, Equatable {
         return modelName.map { "\($0) week" } ?? "Week"
     }
 
-    var severity: Severity { Severity(used: percent) }
+    var severity: Severity { Severity(used: exact ?? Double(percent)) }
 
     /// Two units at most, "now", "14m", "2h 14m", "3d 5h". A zero small unit
     /// is dropped, so a reset exactly two hours out reads "2h", not "2h 0m".
@@ -175,12 +179,14 @@ struct AccountUsage: Identifiable, Equatable {
 
     /// The worst of the week (unless it has reset) and every other pool: the one
     /// figure the row's word and its glyph both come from.
-    func worstUsed(at now: Date) -> Int {
-        ([week].compactMap { $0 }.filter { !$0.hasReset(at: now) }.map(\.percent)
-         + otherPools.compactMap(\.used)).max() ?? 0
-    }
+    func worstUsed(at now: Date) -> Int { min(100, max(0, Int(worstExact(at: now).rounded()))) }
 
-    func severity(at now: Date) -> Severity { Severity(used: worstUsed(at: now)) }
+    func severity(at now: Date) -> Severity { Severity(used: worstExact(at: now)) }
+
+    private func worstExact(at now: Date) -> Double {
+        ([week].compactMap { $0 }.filter { !$0.hasReset(at: now) }.map { $0.exact ?? Double($0.percent) }
+         + otherPools.compactMap { $0.left.map { 100 - $0 } }).max() ?? 0
+    }
 
     /// Three missed polls.
     static let staleAfter: TimeInterval = 15 * 60
@@ -329,7 +335,7 @@ final class LimitsMonitor {
         func window(_ kind: String, _ value: Any?, model: String? = nil) -> UsageLimit? {
             guard let value = value as? [String: Any], let used = number(value["usage_percent"]) else { return nil }
             return UsageLimit(kind: kind, percent: min(max(Int(used.rounded()), 0), 100),
-                              resetsAt: when(value["resets_at"]), modelName: model)
+                              resetsAt: when(value["resets_at"]), modelName: model, exact: used)
         }
 
         let accounts = raw.map { id, entry -> AccountUsage in
@@ -348,7 +354,7 @@ final class LimitsMonitor {
                                 guard let left = number(w["left"]), !((w["id"] as? String) ?? "").hasPrefix("model:") else { return nil }
                                 return UsageLimit(kind: w["kind"] as? String == "5h" ? "session" : "weekly_all",
                                                   percent: min(max(Int((100 - left).rounded()), 0), 100),
-                                                  resetsAt: when(w["resets_at"]), modelName: nil)
+                                                  resetsAt: when(w["resets_at"]), modelName: nil, exact: 100 - left)
                             })
             }
             return AccountUsage(
@@ -448,6 +454,11 @@ final class LimitsMonitor {
 
         // Severity: the bands, the words and the glyphs.
         assert([0, 69, 70, 89, 90, 100].map { Severity(used: $0) } == [.normal, .normal, .low, .low, .dry, .dry])
+        // Banded before rounding, as the feed and the phone band: 89.6 used is low, though it reads 90%.
+        let edge = Data(#"{"accounts":{"a":{"weekly":{"usage_percent":89.6},"v2":{"headline":"main","pools":[{"pool":"main","binding":{"left":10.4}},{"pool":"side","binding":{"left":10.4}}]}}}}"#.utf8)
+        let edgeRow = LimitsMonitor.parseAccounts(edge).accounts[0]
+        assert(edgeRow.week?.percent == 90 && edgeRow.week?.severity == .low && edgeRow.severity(at: Date()) == .low,
+               "89.6 used must band low")
         assert(Severity.dry.word(used: 100) == "limit" && Severity.dry.word(used: 93) == "dry"
                && Severity.low.word(used: 75) == "low" && Severity.normal.word(used: 10) == nil)
         assert(Severity.normal.symbol == nil && Severity.low.symbol != nil && Severity.dry.symbol != nil)
