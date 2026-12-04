@@ -64,9 +64,11 @@ Perch shows every subscription in one feed: a JSON file at `~/.local/state/perch
 that a separate poller writes. Perch reads that file and nothing else. It never sees a token and
 makes no network call. It reloads the file whenever it changes.
 
-One to three subscriptions get full cards. Four or more get one 34 pt row each, in a list capped at
-360 pt, so the panel fits a 13-inch screen at any count. Click a row to open its card. Rows keep the
-feed's `rank` order.
+Every subscription is one row of a table, and a subscription with several pools gets a row per pool:
+the 5-hour window, the week and the Fable week, each with its percent, meter and reset time, then the
+burn rate and how long until it runs dry, and under it the lanes it holds. Nothing opens or scrolls;
+nine subscriptions still fit a 13-inch screen. Click a subscription to show it in the menu bar. Rows
+keep the feed's `rank` order.
 
 A window under 70% used is normal. From 70 to 89 it is `low`, with a half ring. At 90 or more it is
 `dry`, with a filled triangle, and `limit` once it is spent. Colour is the third channel, never the

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.5 (2026-12-04)
+
+- One table, every pool: each subscription, and each pool of one with several, is a row with its
+  5-hour window, its week and its Fable week (percent, meter, reset time), its burn and how long
+  until it runs dry. Nothing opens, collapses or scrolls, at any count up to nine.
+- Dry in is the row's loudest figure: a triangle and the time when a window will run out before it
+  resets, a square and `spent` once it has, `lasts` when it reaches its reset.
+- Lanes each subscription holds, by name, under its row, with the policy and how long it holds.
+- A click on any subscription puts it in the menu bar again. On 2.4, four or more subscriptions
+  turned a click into opening the row, so the menu bar never switched.
+- The panel is 470 pt wide.
+
 ## 2.4 (2026-12-04)
 
 - Every subscription in one file: Perch reads `~/.local/state/perch-usage/state.json` and makes no

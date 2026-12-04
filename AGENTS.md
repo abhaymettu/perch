@@ -25,7 +25,7 @@ build with the full panel (sessions, servers, agents, cron, simulators) lives at
   the row shows only what the bridge read back.
 - `Perch/App/PerchCommand.swift`: `Perch send | target | targets`, run from `PerchMain` before
   AppKit starts. No URL scheme on purpose: a web page must not be able to send.
-- `Perch/Views`: `UsagePopup` (the panel), `AccountCards` (full cards for 1 to 3, 34 pt rows for 4 or more),
+- `Perch/Views`: `UsagePopup` (the panel), `AccountCards` (the table: a row per pool, every figure in a column, a click picks the menu bar subscription),
   `NoSleepRow` (the switch row), `LampRow` (the lamp switch and its labelled colours), `SendToRow` (the target switch, hidden without a
   targets file).
 - `Perch/Views/Owl`: the menu bar owl. `OwlPose` (the pose and the stance each app state rests in),
@@ -52,6 +52,10 @@ Scripts/test-lamp.sh                                  # lamp bridge client again
 `PERCH_OWL_DEMO=1` plays the whole owl catalogue in the real menu bar, and `PERCH_OWL_TRACE=<file>`
 logs, per stretch of motion, which display link drove it, the frame rate, missing frames, how late
 the main thread got to a frame, and draw times.
+
+`PERCH_PROBE=switch PERCH_FIXTURE=N4` runs the real app off screen, clicks every subscription row and checks
+the menu bar follows (`Scripts/test-switch.sh` runs it over the fixtures). `UsagePopup.layoutCheck()` fails a
+Debug launch when any fixture up to nine subscriptions is taller than 860 pt.
 
 Debug builds run `selfCheck()` assertions at launch (`LimitsMonitor`, `MenuBarIcon`, `Shell`, `NoSleep`, `Lamp`, `MessageTargets`). A
 failed assertion crashes the harness before it writes a PNG, which is the test failure. Run a
