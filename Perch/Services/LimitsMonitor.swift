@@ -10,12 +10,16 @@ struct UsageLimit: Identifiable, Equatable {
     let severity: String
     let resetsAt: Date?
     let modelName: String?
+    var customTitle: String? = nil
 
     var id: String { modelName.map { "\(kind):\($0)" } ?? kind }
 
-    /// "Week" for the account total, "Fable week" for a model's own window.
+    /// "Week" for the account total, "5-hour" for a session window,
+    /// "Fable week" for a model's own window, or an explicit feed label.
     var title: String {
-        modelName.map { "\($0) week" } ?? "Week"
+        if let customTitle, !customTitle.isEmpty { return customTitle }
+        if kind == "session" { return "5-hour" }
+        return modelName.map { "\($0) week" } ?? "Week"
     }
 
     /// The meter fill. Brand colour while there is nothing to worry about.
@@ -77,9 +81,12 @@ struct AccountUsage: Identifiable, Equatable {
     let reason: String?
     let windows: [UsageLimit]
     let observedAt: Date?
+    var provider: String? = nil
 
     /// Signed out on this Mac: the numbers are history, kept for reference.
     var isSignedOut: Bool { status == "removed-needs-reauth" }
+
+    var isAntigravity: Bool { provider == "antigravity" || id == "antigravity" }
 
     /// The id is for data only; a registry without a label falls back to the email.
     var name: String { label ?? email ?? id }
@@ -413,14 +420,31 @@ final class LimitsMonitor {
 
         func window(_ kind: String, _ value: Any?, model: String? = nil) -> UsageLimit? {
             guard let value = value as? [String: Any],
-                  let percent = value["usage_percent"] as? Int else { return nil }
+                  let number = value["usage_percent"] as? NSNumber else { return nil }
+            let percent = Int(number.doubleValue.rounded())
             return UsageLimit(kind: kind, percent: min(max(percent, 0), 100),
                               severity: value["severity"] as? String ?? "normal",
-                              resetsAt: date(value["resets_at"]), modelName: model)
+                              resetsAt: date(value["resets_at"]), modelName: model,
+                              customTitle: value["label"] as? String)
         }
 
+        let modelOrder = ["fable", "claude_gpt", "claude_gpt_5h"]
         let accounts = raw.map { id, entry in
-            let fable = window("weekly_scoped", (entry["models"] as? [String: Any])?["fable"], model: "Fable")
+            let provider = entry["provider"] as? String
+            let isAntigravity = provider == "antigravity" || id == "antigravity"
+            let sessionWindow = isAntigravity ? window("session", entry["session"]) : nil
+            let rawModels = (entry["models"] as? [String: Any]) ?? [:]
+            let orderedKeys = modelOrder.filter { rawModels[$0] != nil }
+                + rawModels.keys.filter { !modelOrder.contains($0) }.sorted()
+            let modelWindows = orderedKeys.compactMap { key -> UsageLimit? in
+                if isAntigravity && key == "gemini_5h" && sessionWindow != nil { return nil }
+                let display = key == "fable" ? "Fable" : key
+                guard let limit = window("weekly_scoped", rawModels[key], model: display) else { return nil }
+                if isAntigravity && (key == "claude_gpt" || key == "claude_gpt_5h") && limit.percent == 0 {
+                    return nil
+                }
+                return limit
+            }
             return AccountUsage(
                 id: id,
                 label: entry["label"] as? String,
@@ -428,14 +452,17 @@ final class LimitsMonitor {
                 plan: (entry["plan"] as? String).flatMap { $0.isEmpty ? nil : $0 },
                 status: entry["status"] as? String ?? "unavailable",
                 reason: entry["reason"] as? String,
-                windows: [window("weekly_all", entry["weekly"]), fable]
-                    .compactMap { $0 },
-                observedAt: date(entry["observed_at"])
+                windows: [window("weekly_all", entry["weekly"]), sessionWindow].compactMap { $0 } + modelWindows,
+                observedAt: date(entry["observed_at"]),
+                provider: provider
             )
         }
-        // Signed-in accounts first, then by id: the one you can spend leads.
+        // Signed-in accounts first, Claude accounts (acct*) before other providers, then by id.
         return (root["account"] as? String,
-                accounts.sorted { ($0.isSignedOut ? 1 : 0, $0.id) < ($1.isSignedOut ? 1 : 0, $1.id) })
+                accounts.sorted {
+                    ($0.isSignedOut ? 1 : 0, $0.id.hasPrefix("acct") ? 0 : 1, $0.id)
+                        < ($1.isSignedOut ? 1 : 0, $1.id.hasPrefix("acct") ? 0 : 1, $1.id)
+                })
     }
 
     /// The writer emits timestamps both with and without fractional seconds.
@@ -558,6 +585,35 @@ final class LimitsMonitor {
         assert(missed.selectedAccount?.status == "cached")
         assert(missed.menuBarTitle(at: observed.addingTimeInterval(5 * 60)) == "2%")
         assert(missed.menuBarTitle(at: observed.addingTimeInterval(16 * 60)) == "2% · stale")
+
+        // Antigravity provider row: sorts after Claude accounts, exposes Weekly + 5-hour session,
+        // rounds floats, drops duplicate/0% 3P noise, and surfaces 3P only when used.
+        let agState = """
+        {"account":"acct2","accounts":{
+          "antigravity":{"provider":"antigravity","label":"Antigravity","plan":"AI Ultra","status":"live",
+            "weekly":{"usage_percent":1.6,"resets_at":"2026-10-16T20:00:00+00:00"},
+            "session":{"label":"5-hour","usage_percent":3.2,"resets_at":"2026-10-09T20:00:00+00:00"},
+            "models":{
+              "claude_gpt":{"label":"Claude & GPT week","usage_percent":0,"resets_at":null}
+            },
+            "observed_at":"2026-10-09T15:40:51+00:00"},
+          "acct2":{"label":"Second account","plan":"Ultra","status":"live",
+            "weekly":{"usage_percent":2,"resets_at":"2026-10-12T02:00:00+00:00"},
+            "observed_at":"2026-10-09T15:40:51+00:00"}}}
+        """
+        let agParsed = parseAccounts(Data(agState.utf8))
+        assert(agParsed.accounts.map(\.id) == ["acct2", "antigravity"], "got \(agParsed.accounts.map(\.id))")
+        let ag = agParsed.accounts[1]
+        assert(ag.isAntigravity && ag.plan == "AI Ultra")
+        assert(ag.windows.map(\.title) == ["Week", "5-hour"], "got \(ag.windows.map(\.title))")
+        assert(ag.windows.map(\.kind) == ["weekly_all", "session"], "got \(ag.windows.map(\.kind))")
+        assert(ag.windows.map(\.percent) == [2, 3], "got \(ag.windows.map(\.percent))")
+        let agMonitor = LimitsMonitor(frozen: parsed, accounts: agParsed.accounts, account: "acct2", menuBarAccount: "antigravity")
+        assert(agMonitor.menuBarTitle(at: at) == "2%", "got '\(agMonitor.menuBarTitle(at: at))'")
+
+        let agActive3P = parseAccounts(Data(agState.replacingOccurrences(of: "\"usage_percent\":0", with: "\"usage_percent\":6").utf8))
+        assert(agActive3P.accounts[1].windows.map(\.title) == ["Week", "5-hour", "Claude & GPT week"],
+               "got \(agActive3P.accounts[1].windows.map(\.title))")
     }
     #endif
 }

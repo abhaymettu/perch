@@ -39,6 +39,10 @@ private struct AccountSection: View {
                     WeekBlock(limit: week, now: now, muted: account.status != "live")
                         .padding(.top, 9)
                 }
+                if let session = account.window("session") {
+                    SessionBlock(limit: session, now: now, muted: account.status != "live")
+                        .padding(.top, 9)
+                }
                 ForEach(account.windows.filter { $0.modelName != nil }) { model in
                     ModelLine(limit: model, now: now, muted: account.status != "live")
                         .padding(.top, 8)
@@ -68,8 +72,8 @@ private struct AccountSection: View {
                 .truncationMode(.middle)
                 .layoutPriority(1)
 
-            if let plan = account.plan {
-                Text(plan)
+            if let subtitle = headerSubtitle {
+                Text(subtitle)
                     .font(.system(size: 11))
                     .foregroundStyle(Color.inkFaint)
                     .lineLimit(1)
@@ -95,6 +99,13 @@ private struct AccountSection: View {
                     .fixedSize()
             }
         }
+    }
+
+    private var headerSubtitle: String? {
+        if account.isAntigravity {
+            return account.plan.map { "Neon · \($0)" } ?? "Neon"
+        }
+        return account.plan
     }
 
     /// The quiet state says nothing; anything else names what is wrong, in
@@ -202,6 +213,67 @@ struct WeekBlock: View {
         formatter.dateFormat = "'Resets' EEE MMM d, h:mm a"
         return formatter
     }()
+}
+
+/// The 5-hour rolling window: percent used, live reset countdown, and a
+/// secondary full-width meter under the weekly headline.
+struct SessionBlock: View {
+    let limit: UsageLimit
+    let now: Date
+    var muted = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let passed = limit.hasReset(at: now)
+        let label = limit.title
+
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                if passed {
+                    Text("\(label) reset")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.inkMuted)
+                } else {
+                    Text("\(limit.percent)")
+                        .font(.system(size: 14, weight: .semibold))
+                        .tracking(-0.2)
+                        .monospacedDigit()
+                        .foregroundStyle(muted ? Color.inkMuted : (limit.percent >= 100 ? Color.alert : Color.ink))
+                        .contentTransition(.numericText(value: Double(limit.percent)))
+                    Text("%")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.inkMuted)
+                        .padding(.leading, 0.5)
+                    Text(limit.percent >= 100 ? "  \(label) limit reached" : "  of \(label) used")
+                        .font(.system(size: 11, weight: limit.percent >= 100 ? .medium : .regular))
+                        .foregroundStyle(limit.percent >= 100 && !muted ? Color.alert : Color.inkMuted)
+                }
+
+                Spacer(minLength: 8)
+
+                Text(resetText(passed: passed))
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.inkMuted)
+                    .lineLimit(1)
+                    .help(limit.resetsAt.map { WeekBlock.exact.string(from: $0) } ?? "")
+            }
+
+            UsageMeter(fraction: passed ? 0 : Double(limit.percent) / 100,
+                       fill: muted ? Color.inkFaint.opacity(0.6) : limit.meterColor, height: 3.5)
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: limit.percent)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(passed ? "reset" : "\(limit.percent) percent used, \(resetText(passed: false))")
+    }
+
+    private func resetText(passed: Bool) -> String {
+        if passed { return "next reading soon" }
+        let countdown = limit.countdown(from: now)
+        return countdown.isEmpty ? "" : "resets in \(countdown)"
+    }
 }
 
 /// A model's own week, one quiet line under the headline.

@@ -29,7 +29,7 @@ struct PreviewScenario {
 
 extension PreviewScenario {
 
-    static let all: [PreviewScenario] = [accounts, mainPicked, mainSignedOut, secondStale, normal, unavailable]
+    static let all: [PreviewScenario] = [withAntigravity, accounts, mainPicked, mainSignedOut, secondStale, normal, unavailable]
 
     private static func resets(in hours: Double) -> Date {
         Date().addingTimeInterval(hours * 3600)
@@ -62,6 +62,18 @@ extension PreviewScenario {
                                                        reason: "Signed out of this Mac; not restored", windows: [
         UsageLimit(kind: "weekly_all", percent: 99, severity: "normal", resetsAt: resets(in: 7), modelName: nil),
     ], observedAt: Date().addingTimeInterval(-55 * 60))
+
+    private static let antigravity = AccountUsage(
+        id: "antigravity", label: "Antigravity", email: nil, plan: "AI Ultra", status: "live", reason: nil,
+        windows: [
+            UsageLimit(kind: "weekly_all", percent: 2, severity: "normal", resetsAt: resets(in: 167.5), modelName: nil),
+            UsageLimit(kind: "session", percent: 3, severity: "normal", resetsAt: resets(in: 4.7), modelName: nil, customTitle: "5-hour"),
+        ],
+        observedAt: Date().addingTimeInterval(-90),
+        provider: "antigravity"
+    )
+
+    static let withAntigravity = PreviewScenario(name: "with antigravity", accounts: [second, main, antigravity])
 
     static let accounts = PreviewScenario(name: "accounts", accounts: pair())
 
@@ -140,7 +152,7 @@ enum PreviewHarness {
         let gap: CGFloat = 26
         let scenarios = PreviewScenario.all
         let width = (UsagePopup.panelWidth + gap) * CGFloat(scenarios.count) + gap
-        let height: CGFloat = 470
+        let height: CGFloat = 530
 
         let content = HStack(alignment: .top, spacing: gap) {
                 ForEach(scenarios, id: \.name) { scenario in
