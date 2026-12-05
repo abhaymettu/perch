@@ -611,6 +611,19 @@ final class LimitsMonitor {
         let agMonitor = LimitsMonitor(frozen: parsed, accounts: agParsed.accounts, account: "acct2", menuBarAccount: "antigravity")
         assert(agMonitor.menuBarTitle(at: at) == "2%", "got '\(agMonitor.menuBarTitle(at: at))'")
 
+        // A second antigravity subscription is its own row after the first, and can drive the menu bar.
+        let ag2State = agState.replacingOccurrences(of: "\"acct2\":{\"label\"", with: """
+          "antigravity2":{"provider":"antigravity","label":"Antigravity 2","plan":"AI Ultra","status":"live",
+            "weekly":{"usage_percent":7,"resets_at":"2026-10-16T20:00:00+00:00"},
+            "observed_at":"2026-10-09T15:40:51+00:00"},
+          "acct2":{"label"
+        """)
+        let ag2Parsed = parseAccounts(Data(ag2State.utf8))
+        assert(ag2Parsed.accounts.map(\.id) == ["acct2", "antigravity", "antigravity2"], "got \(ag2Parsed.accounts.map(\.id))")
+        assert(ag2Parsed.accounts[2].isAntigravity && ag2Parsed.accounts[2].name == "Antigravity 2")
+        let ag2Monitor = LimitsMonitor(frozen: parsed, accounts: ag2Parsed.accounts, account: "acct2", menuBarAccount: "antigravity2")
+        assert(ag2Monitor.menuBarTitle(at: at) == "7%", "got '\(ag2Monitor.menuBarTitle(at: at))'")
+
         let agActive3P = parseAccounts(Data(agState.replacingOccurrences(of: "\"usage_percent\":0", with: "\"usage_percent\":6").utf8))
         assert(agActive3P.accounts[1].windows.map(\.title) == ["Week", "5-hour", "Claude & GPT week"],
                "got \(agActive3P.accounts[1].windows.map(\.title))")

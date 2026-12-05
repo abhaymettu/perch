@@ -73,7 +73,19 @@ extension PreviewScenario {
         provider: "antigravity"
     )
 
-    static let withAntigravity = PreviewScenario(name: "with antigravity", accounts: [second, main, antigravity])
+    /// A second Google AI Ultra subscription: its own row, told apart by name.
+    private static let antigravity2 = AccountUsage(
+        id: "antigravity2", label: "Antigravity 2", email: nil, plan: "AI Ultra", status: "live", reason: nil,
+        windows: [
+            UsageLimit(kind: "weekly_all", percent: 2, severity: "normal", resetsAt: resets(in: 166), modelName: nil),
+            UsageLimit(kind: "session", percent: 3, severity: "normal", resetsAt: resets(in: 3.4), modelName: nil, customTitle: "5-hour"),
+            UsageLimit(kind: "weekly_scoped", percent: 2, severity: "normal", resetsAt: resets(in: 168), modelName: "claude_gpt", customTitle: "Claude & GPT week"),
+        ],
+        observedAt: Date().addingTimeInterval(-90),
+        provider: "antigravity"
+    )
+
+    static let withAntigravity = PreviewScenario(name: "with antigravity", accounts: [second, main, antigravity, antigravity2])
 
     static let accounts = PreviewScenario(name: "accounts", accounts: pair())
 
@@ -152,7 +164,7 @@ enum PreviewHarness {
         let gap: CGFloat = 26
         let scenarios = PreviewScenario.all
         let width = (UsagePopup.panelWidth + gap) * CGFloat(scenarios.count) + gap
-        let height: CGFloat = 530
+        let height: CGFloat = 760  // tall enough for four subscriptions
 
         let content = HStack(alignment: .top, spacing: gap) {
                 ForEach(scenarios, id: \.name) { scenario in
