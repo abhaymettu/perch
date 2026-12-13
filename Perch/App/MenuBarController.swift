@@ -145,7 +145,11 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         panel.isFloatingPanel = true
         panel.level = .popUpMenu
         panel.isOpaque = false
-        panel.backgroundColor = .clear
+        // Keep a hit surface behind the glass even before the first SwiftUI
+        // frame and while AppKit resizes the panel. Order it without a fade.
+        panel.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.04)
+        panel.animationBehavior = .none
+        panel.ignoresMouseEvents = false
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
         panel.isMovable = false
@@ -273,13 +277,15 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
         syncPanelHeight(animated: false)
         panel.setFrameTopLeftPoint(panelTopLeft)
-        panel.alphaValue = 0
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        panelContentView?.alphaValue = 0.08
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.16
-            panel.animator().alphaValue = 1
+            panelContentView?.animator().alphaValue = 1
         }
 
         growFromMenuBar()
@@ -316,13 +322,14 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     }
 
     private func closePanel() {
+        guard panelContentView != nil else { hardClosePanel(); return }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.12
-            panel.animator().alphaValue = 0
+            panelContentView?.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
-            guard let self, self.openedAt == nil, self.panel.alphaValue == 0 else { return }
+            guard let self, self.openedAt == nil, self.panelContentView?.alphaValue == 0 else { return }
             self.panel.orderOut(nil)
-            self.panel.alphaValue = 1
+            self.panelContentView?.alphaValue = 1
         })
 
         MainActor.assumeIsolated { lamp.stopWatching() }
@@ -334,7 +341,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     private func hardClosePanel() {
         removeMonitors()
         panel.orderOut(nil)
-        panel.alphaValue = 1
+        panelContentView?.alphaValue = 1
     }
 
     private func removeMonitors() {
