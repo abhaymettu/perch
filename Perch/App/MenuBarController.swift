@@ -21,11 +21,16 @@ extension Notification.Name {
 /// lets a single click register.
 final class ClickThroughPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    var onCancel: (() -> Void)?
+
+    override func cancelOperation(_ sender: Any?) {
+        onCancel?()
+    }
 }
 
 final class MenuBarController: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
-    private var panel: NSPanel!
+    private var panel: ClickThroughPanel!
     private let usage = LimitsMonitor()
     private let noSleep = NoSleep()
     private let lamp = Lamp()
@@ -36,6 +41,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     private var shownTitle: String?
     private var shownNoSleep = false
     private var eventMonitor: Any?
+    private var openedAt: TimeInterval?
     private var owl: OwlDirector!
     /// The number the owl last saw, so it can tell when it moves.
     private var lastReading: MenuBarReading?
@@ -73,6 +79,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         if let button = statusItem.button {
             button.action = #selector(togglePanel)
             button.target = self
+            // One press owns the toggle. A release must never reopen the panel.
+            button.sendAction(on: .leftMouseDown)
             button.imagePosition = .imageLeading
             button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         }
@@ -112,6 +120,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         panel.isMovable = false
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.onCancel = { [weak self] in self?.closePanel() }
 
         // Next runloop pass, not this one: the notification is posted from
         // inside the SwiftUI action, before the layout it is about has run.
@@ -204,7 +214,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
     @objc private func togglePanel() {
         MainActor.assumeIsolated { owl.pressed() }
-        if panel.isVisible {
+        if openedAt != nil {
             closePanel()
         } else {
             openPanel()
@@ -215,6 +225,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         guard let button = statusItem.button,
               let buttonWindow = button.window else { return }
 
+        let opened = ProcessInfo.processInfo.systemUptime
+        openedAt = opened
         let buttonFrame = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         var x = buttonFrame.minX
         if let screen = buttonWindow.screen {
@@ -243,8 +255,16 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         growFromMenuBar()
         MainActor.assumeIsolated { owl.setAttending(true) }
 
-        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            self?.closePanel()
+        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            // A forwarded press can arrive before the button action or after a
+            // rapid reopen. Use its original position, not the current cursor.
+            guard let self, self.openedAt == opened, event.timestamp >= opened else { return }
+            let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
+            guard event.window !== self.panel, !self.panel.frame.contains(point) else { return }
+            if let window = button.window, window.convertToScreen(button.convert(button.bounds, to: nil)).contains(point) {
+                return
+            }
+            self.closePanel()
         }
     }
 
@@ -270,7 +290,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             context.duration = 0.12
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
-            guard let self, self.panel.alphaValue == 0 else { return }
+            guard let self, self.openedAt == nil, self.panel.alphaValue == 0 else { return }
             self.panel.orderOut(nil)
             self.panel.alphaValue = 1
         })
@@ -288,6 +308,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     }
 
     private func removeMonitors() {
+        openedAt = nil
         MainActor.assumeIsolated { owl.setAttending(false) }
         if let monitor = eventMonitor {
             NSEvent.removeMonitor(monitor)
