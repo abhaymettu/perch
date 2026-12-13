@@ -243,6 +243,7 @@ private struct HoverLift: ViewModifier {
 /// A full-width panel row: the whole row is the target. Under the pointer it
 /// lifts a hair inside the lens; it sinks a little under a press.
 struct PanelRowButtonStyle: ButtonStyle {
+    var pointerPressed = false
     let id: String
     let group: String
     var lens: CGFloat = 9
@@ -253,7 +254,7 @@ struct PanelRowButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         PressBody(id: id, group: group, lens: lens, dims: dims, hoverScale: 1.008, pressScale: 0.985,
-                  isPressed: configuration.isPressed,
+                  isPressed: pointerPressed || configuration.isPressed,
                   label: configuration.label
                     .padding(.horizontal, 10)
                     .padding(.top, compact ? 6 : 10)

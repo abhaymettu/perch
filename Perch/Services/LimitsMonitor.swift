@@ -259,6 +259,21 @@ final class LimitsMonitor {
         return MenuBarReading(account: menuBarAccountID, percent: week.percent, severity: week.severity.rawValue)
     }
 
+    /// Keep account identity independent of the numeric reading. Never use a
+    /// private account name or email as a menu bar mark.
+    var menuBarMark: String? {
+        guard accounts.count > 1, let picked = selectedAccount else { return nil }
+        if picked.short.count == 2, accounts.filter({ $0.short == picked.short }).count == 1,
+           !["CL", "AG", "A2", "CX"].contains(picked.short) { return picked.short }
+        switch picked.id {
+        case "acct1": return "CL"
+        case "antigravity": return "AG"
+        case "antigravity2": return "A2"
+        case "codex": return "CX"
+        default: return accounts.firstIndex { $0.id == picked.id }.map { "#\($0 + 1)" }
+        }
+    }
+
     var menuBarTitle: String { menuBarTitle(at: Date()) }
 
     /// The chosen subscription's week, percent used, with its state in words when

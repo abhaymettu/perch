@@ -23,6 +23,39 @@ final class ClickThroughPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     var onCancel: (() -> Void)?
 
+    // AppKit can route a rapid second click back to the prior view. Resolve
+    // each account press at its own position before normal multi-click routing.
+    private weak var pressedRow: AccountPointer.Target?
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            cancelRowPress()
+            if let row = contentView?.hitTest(event.locationInWindow) as? AccountPointer.Target {
+                pressedRow = row
+                row.mouseDown(with: event)
+                return
+            }
+        case .leftMouseDragged where pressedRow != nil:
+            return
+        case .leftMouseUp:
+            if let row = pressedRow {
+                guard row.acceptsRelease(event) else { return }
+                pressedRow = nil
+                row.mouseUp(with: event)
+                return
+            }
+        default:
+            break
+        }
+        super.sendEvent(event)
+    }
+
+    func cancelRowPress() {
+        pressedRow?.cancelPress()
+        pressedRow = nil
+    }
+
     override func cancelOperation(_ sender: Any?) {
         onCancel?()
     }
@@ -45,8 +78,6 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     private var owl: OwlDirector!
     /// The number the owl last saw, so it can tell when it moves.
     private var lastReading: MenuBarReading?
-    /// The title waits while the owl turns its back on an account switch.
-    private var titleIsHeld = false
     private weak var panelContentView: NSView?
     private var panelTopLeft: NSPoint = .zero
     // `NSHostingController.sizingOptions = []` (below) means AppKit no longer
@@ -146,18 +177,17 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             }
         }
 
-        // Picking an account sends the owl all the way round; its number lands
-        // in the menu bar while the back of its head is showing.
+        // Commit the status item before the owl reacts.
         NotificationCenter.default.addObserver(
             forName: .perchMenuBarAccountChanged, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.titleIsHeld = true
-                self.owl.switchAccount { [weak self] in
-                    self?.titleIsHeld = false
-                    self?.updateQuotaTitle()
-                }
+                self.flashUntil = nil
+                self.lastReading = nil
+                self.updateQuotaTitle()
+                self.statusItem.button?.displayIfNeeded()
+                self.owl.switchAccount {}
             }
         }
 
@@ -308,6 +338,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     }
 
     private func removeMonitors() {
+        panel.cancelRowPress()
         openedAt = nil
         MainActor.assumeIsolated { owl.setAttending(false) }
         if let monitor = eventMonitor {
@@ -344,7 +375,9 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     @MainActor
     private func updateQuotaTitle() {
         // Empty string, not nil: AppKit keeps the old title otherwise.
-        guard !titleIsHeld, flashUntil == nil else { return }
+        guard flashUntil == nil else { return }
+        // Equal percentages still need a new icon.
+        owl.setAccountMark(usage.menuBarMark)
         let title = usage.menuBarTitle
         let noSleepOn = noSleep.isOn == true
         if title != shownTitle || noSleepOn != shownNoSleep, let button = statusItem.button {

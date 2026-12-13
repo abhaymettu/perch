@@ -3,9 +3,9 @@ import SwiftUI
 /// Every subscription in the feed's rank order, each on its own clocks;
 /// nothing is summed across them. One to three get full cards, where a click
 /// picks the menu bar's subscription. Four or more get 34 pt rows in a list
-/// capped at 360 pt; a click expands a row in place to its full card, which
-/// carries the "Show in menu bar" control.
+/// capped at 360 pt. A click selects the subscription and expands its details.
 struct AccountCards: View {
+    @State private var pressed: String?
     let monitor: LimitsMonitor
     let now: Date
     @State private var expanded: String?
@@ -28,7 +28,10 @@ struct AccountCards: View {
                     Button { monitor.chooseMenuBarAccount(account.id) } label: {
                         AccountCard(account: account, drivesMenuBar: drives, now: now)
                     }
-                    .buttonStyle(PanelRowButtonStyle(id: "account.\(account.id)", group: "accounts", lens: 10))
+                    .buttonStyle(PanelRowButtonStyle(
+                        pointerPressed: pressed == account.id, id: "account.\(account.id)", group: "accounts", lens: 10
+                    ))
+                    .overlay { pointer(for: account) }
                     .accessibilityAddTraits(drives ? .isSelected : [])
                     .accessibilityHint("Shows this subscription in the menu bar")
                 }
@@ -46,12 +49,18 @@ struct AccountCards: View {
                                 .padding(.vertical, 8)
                                 .background(Color.rowPress, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         } else {
-                            Button { expanded = account.id } label: {
+                            Button {
+                                monitor.chooseMenuBarAccount(account.id)
+                                expanded = account.id
+                            } label: {
                                 CompactRow(account: account, drivesMenuBar: drives, now: now)
                             }
-                            .buttonStyle(PanelRowButtonStyle(id: "account.\(account.id)", group: "accounts", lens: 10,
-                                                             compact: true))
-                            .accessibilityHint("Expands this subscription")
+                            .buttonStyle(PanelRowButtonStyle(
+                                pointerPressed: pressed == account.id, id: "account.\(account.id)",
+                                group: "accounts", lens: 10, compact: true
+                            ))
+                            .overlay { pointer(for: account, expand: true) }
+                            .accessibilityHint("Shows this subscription in the menu bar and expands it")
                         }
                     }
                 }
@@ -65,6 +74,63 @@ struct AccountCards: View {
             .frame(height: min(max(listHeight, 1), Self.listCap))
             .onPreferenceChange(ListHeightKey.self) { listHeight = $0 }
         }
+    }
+
+    private func pointer(for account: AccountUsage, expand: Bool = false) -> some View {
+        AccountPointer(id: account.id, pressed: $pressed) {
+            monitor.chooseMenuBarAccount(account.id)
+            if expand { expanded = account.id }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// Own only mouse presses. The SwiftUI button still handles focus, keyboard
+// and accessibility. Keep the same target through refresh and focus changes.
+struct AccountPointer: NSViewRepresentable {
+    let id: String
+    @Binding var pressed: String?
+    let select: () -> Void
+
+    final class Target: NSView {
+        var row: AccountPointer?
+        private var down: TimeInterval?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let row else { return }
+            down = event.timestamp
+            row.pressed = row.id
+        }
+
+        func cancelPress() {
+            down = nil
+            row?.pressed = nil
+        }
+
+        func acceptsRelease(_ event: NSEvent) -> Bool {
+            guard let down else { return false }
+            return event.timestamp >= down
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard acceptsRelease(event), let row, row.pressed == row.id else { return }
+            cancelPress()
+            let point = convert(event.locationInWindow, from: nil)
+            guard window?.isVisible == true, bounds.intersection(visibleRect).contains(point) else { return }
+            row.select()
+        }
+    }
+
+    func makeNSView(context: Context) -> Target {
+        let target = Target()
+        target.setAccessibilityElement(false)
+        return target
+    }
+
+    func updateNSView(_ target: Target, context: Context) {
+        target.row = self
     }
 }
 

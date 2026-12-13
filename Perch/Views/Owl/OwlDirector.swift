@@ -130,7 +130,8 @@ final class OwlDirector: NSObject {
     private func follow(_ event: NSEvent) {
         guard let button else { return }
         let point = button.convert(event.locationInWindow, from: nil)
-        let owl = (button.cell as? NSButtonCell)?.imageRect(forBounds: button.bounds) ?? button.bounds
+        var owl = (button.cell as? NSButtonCell)?.imageRect(forBounds: button.bounds) ?? button.bounds
+        owl.size.width = min(owl.width, MenuBarIcon.canvasSize.width)
         let down: CGFloat = button.isFlipped ? 1 : -1
         setPointer(CGPoint(
             x: min(max((point.x - owl.midX) / (owl.width * 0.8), -1), 1),
@@ -267,12 +268,39 @@ final class OwlDirector: NSObject {
         scheduleIdle()
     }
 
+    private var accountMark: String?
+
+    func setAccountMark(_ mark: String?) {
+        guard accountMark != mark else { return }
+        accountMark = mark
+        button?.setAccessibilityLabel(mark.map { "Perch " + $0 } ?? "Perch")
+        draw()
+    }
+
     private func draw() {
         guard let button else { return }
         // The button's own effectiveAppearance reflects the real menu bar.
         // AppKit resolves it per item, independent of the app's appearance.
         let isDark = button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        button.image = MenuBarIcon.render(pose: performer.pose, isDarkMenuBar: isDark)
+        let owl = MenuBarIcon.render(pose: performer.pose, isDarkMenuBar: isDark)
+        guard let accountMark else {
+            button.image = owl
+            return
+        }
+
+        // Keep the mark beside the owl on every pose and appearance change.
+        let size = NSSize(width: owl.size.width + 16, height: owl.size.height)
+        let icon = NSImage(size: size, flipped: false) { _ in
+            owl.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
+            let mark = NSAttributedString(string: accountMark, attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold),
+                .foregroundColor: isDark ? NSColor.white : NSColor.black
+            ])
+            mark.draw(at: NSPoint(x: owl.size.width, y: floor((size.height - mark.size().height) / 2)))
+            return true
+        }
+        icon.accessibilityDescription = accountMark
+        button.image = icon
     }
 
     // MARK: - Idling
